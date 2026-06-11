@@ -21,7 +21,8 @@ import {
 } from "@/lib/api";
 import { formatNumber } from "@/lib/format";
 
-const MAX_TEXT_CHARS = 200_000;
+const DEFAULT_MAX_TEXT_CHARS = 500_000;
+const DEFAULT_MAX_UPLOAD_MB = 20;
 const POLL_INTERVAL_MS = 600;
 
 type SourceTab = "text" | "file";
@@ -151,6 +152,8 @@ export default function Page() {
   const generating = phase === "generating";
   const hasInput = tab === "text" ? text.trim().length > 0 : file !== null;
   const canGenerate = hasInput && voice !== "" && !generating;
+  const maxTextChars = health?.max_text_chars ?? DEFAULT_MAX_TEXT_CHARS;
+  const maxUploadMb = health?.max_upload_mb ?? DEFAULT_MAX_UPLOAD_MB;
 
   return (
     <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:py-12">
@@ -187,17 +190,17 @@ export default function Page() {
               <textarea
                 value={text}
                 onChange={(event) => setText(event.target.value)}
-                maxLength={MAX_TEXT_CHARS}
+                maxLength={maxTextChars}
                 rows={9}
                 placeholder="Collez ici le texte à transformer en audio…"
                 className="w-full resize-y rounded-xl border border-coal-800 bg-coal-900 px-4 py-3 text-sm leading-relaxed text-stone-200 placeholder:text-stone-600 outline-none transition focus:border-ember-600"
               />
               <p className="mt-1 text-right font-mono text-[11px] text-stone-600">
-                {formatNumber(text.length)} / {formatNumber(MAX_TEXT_CHARS)}
+                {formatNumber(text.length)} / {formatNumber(maxTextChars)}
               </p>
             </div>
           ) : (
-            <Dropzone file={file} onFileChange={setFile} onError={setError} />
+            <Dropzone file={file} onFileChange={setFile} onError={setError} maxMb={maxUploadMb} />
           )}
 
           {/* Options */}

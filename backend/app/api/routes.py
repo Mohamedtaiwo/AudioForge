@@ -43,11 +43,14 @@ def _jobs(request: Request) -> JobStore:
 @router.get("/health", response_model=HealthOut)
 def health(request: Request) -> HealthOut:
     engine = _engine(request)
+    settings = _settings(request)
     return HealthOut(
         status="ok",
         engine=engine.name,
         voices=len(engine.list_voices()),
         version=__version__,
+        max_text_chars=settings.max_text_chars,
+        max_upload_mb=settings.max_upload_mb,
     )
 
 

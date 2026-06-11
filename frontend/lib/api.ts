@@ -14,6 +14,8 @@ export interface Health {
   engine: string;
   voices: number;
   version: string;
+  max_text_chars: number;
+  max_upload_mb: number;
 }
 
 export interface GenerationResult {

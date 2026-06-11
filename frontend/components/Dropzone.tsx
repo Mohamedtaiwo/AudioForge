@@ -5,15 +5,15 @@ import { formatBytes } from "@/lib/format";
 import { CloseIcon, FileIcon, UploadIcon } from "./icons";
 
 const ACCEPTED = ".pdf,.txt,.docx";
-const MAX_MB = 20;
 
 interface DropzoneProps {
   file: File | null;
   onFileChange: (file: File | null) => void;
   onError: (message: string) => void;
+  maxMb: number;
 }
 
-export function Dropzone({ file, onFileChange, onError }: DropzoneProps) {
+export function Dropzone({ file, onFileChange, onError, maxMb }: DropzoneProps) {
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -24,8 +24,8 @@ export function Dropzone({ file, onFileChange, onError }: DropzoneProps) {
       onError(`Format non supporté : .${extension}. Formats acceptés : PDF, TXT, DOCX.`);
       return;
     }
-    if (candidate.size > MAX_MB * 1024 * 1024) {
-      onError(`Fichier trop volumineux (${formatBytes(candidate.size)}, maximum ${MAX_MB} Mo).`);
+    if (candidate.size > maxMb * 1024 * 1024) {
+      onError(`Fichier trop volumineux (${formatBytes(candidate.size)}, maximum ${maxMb} Mo).`);
       return;
     }
     onError("");
@@ -86,7 +86,7 @@ export function Dropzone({ file, onFileChange, onError }: DropzoneProps) {
       <span className="text-sm text-stone-300">
         Glissez un document ici, ou <span className="text-ember-400 underline">parcourez</span>
       </span>
-      <span className="font-mono text-xs text-stone-600">PDF · TXT · DOCX — max {MAX_MB} Mo</span>
+      <span className="font-mono text-xs text-stone-600">PDF · TXT · DOCX — max {maxMb} Mo</span>
       <input
         ref={inputRef}
         type="file"

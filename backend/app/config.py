@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     database_path: Path | None = None
 
     max_upload_mb: int = 20
-    max_text_chars: int = 200_000
+    max_text_chars: int = 500_000
     chunk_char_limit: int = 800
 
     output_format: str = "mp3"  # "mp3" (ffmpeg requis) ou "wav"

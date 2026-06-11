@@ -124,7 +124,7 @@ Copiez `.env.example` vers `.env` (à la racine) pour personnaliser. Tout a une 
 | `VOICES_DIR` | `./models` | Dossier des modèles `.onnx` |
 | `STORAGE_DIR` | `./storage` | Fichiers audio générés + base SQLite |
 | `MAX_UPLOAD_MB` | `20` | Taille max d'un fichier uploadé |
-| `MAX_TEXT_CHARS` | `200000` | Longueur max du texte |
+| `MAX_TEXT_CHARS` | `500000` | Longueur max du texte (≈ un livre entier) |
 | `CHUNK_CHAR_LIMIT` | `800` | Taille des segments envoyés au moteur TTS |
 | `OUTPUT_FORMAT` | `mp3` | `mp3` (ffmpeg requis) ou `wav` |
 | `FFMPEG_PATH` | *(vide)* | Chemin explicite vers `ffmpeg.exe` s'il n'est pas dans le PATH |

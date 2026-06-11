@@ -54,3 +54,5 @@ class HealthOut(BaseModel):
     engine: str
     voices: int
     version: str
+    max_text_chars: int
+    max_upload_mb: int

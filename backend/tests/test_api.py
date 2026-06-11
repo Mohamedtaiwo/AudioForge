@@ -26,6 +26,8 @@ def test_health(client: TestClient) -> None:
     assert body["status"] == "ok"
     assert body["engine"] == "fake"
     assert body["voices"] == 2
+    assert body["max_text_chars"] == 5_000  # limites exposées au frontend
+    assert body["max_upload_mb"] == 1
 
 
 def test_list_voices(client: TestClient) -> None:
