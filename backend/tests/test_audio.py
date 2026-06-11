@@ -3,8 +3,9 @@
 from pathlib import Path
 
 import pytest
+from pydub import AudioSegment
 
-from app.core.audio import concatenate_wavs, export_audio
+from app.core.audio import concatenate_wavs, configure_ffmpeg, export_audio
 from app.core.tts.base import VoiceNotFoundError
 from app.core.tts.fake import FakeEngine
 
@@ -39,6 +40,19 @@ def test_concatenation_is_longer_than_parts(tmp_path: Path) -> None:
 def test_concatenate_empty_list_raises() -> None:
     with pytest.raises(ValueError):
         concatenate_wavs([])
+
+
+def test_configure_ffmpeg_points_pydub_to_binary(tmp_path: Path) -> None:
+    original = AudioSegment.converter
+    fake_ffmpeg = tmp_path / "ffmpeg.exe"
+    fake_ffmpeg.write_bytes(b"")
+    try:
+        configure_ffmpeg(fake_ffmpeg)
+        assert AudioSegment.converter == str(fake_ffmpeg)
+        configure_ffmpeg(None)  # sans chemin : ne touche à rien
+        assert AudioSegment.converter == str(fake_ffmpeg)
+    finally:
+        AudioSegment.converter = original
 
 
 def test_export_wav_reports_duration(tmp_path: Path) -> None:

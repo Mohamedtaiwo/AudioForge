@@ -27,10 +27,12 @@ class Settings(BaseSettings):
     output_format: str = "mp3"  # "mp3" (ffmpeg requis) ou "wav"
     mp3_bitrate: str = "128k"
     inter_chunk_silence_ms: int = 100
+    # Chemin explicite vers ffmpeg.exe si absent du PATH (utile sous Windows)
+    ffmpeg_path: Path | None = None
 
     cors_origins: str = "http://localhost:3000"
 
-    @field_validator("voices_dir", "storage_dir", "database_path", mode="after")
+    @field_validator("voices_dir", "storage_dir", "database_path", "ffmpeg_path", mode="after")
     @classmethod
     def _resolve_relative_to_root(cls, value: Path | None) -> Path | None:
         if value is None:

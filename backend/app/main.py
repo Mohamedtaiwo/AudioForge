@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app import __version__
 from app.api.routes import router
 from app.config import Settings, get_settings
+from app.core.audio import configure_ffmpeg
 from app.core.tts import TTSEngine, create_engine
 from app.jobs import JobStore
 
@@ -17,6 +18,7 @@ from app.jobs import JobStore
 def create_app(*, settings: Settings | None = None, engine: TTSEngine | None = None) -> FastAPI:
     settings = settings or get_settings()
     settings.ensure_dirs()
+    configure_ffmpeg(settings.ffmpeg_path)
 
     app = FastAPI(
         title="AudioForge API",

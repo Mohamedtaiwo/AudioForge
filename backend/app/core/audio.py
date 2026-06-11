@@ -9,6 +9,19 @@ class AudioExportError(RuntimeError):
     """Échec de l'export audio (typiquement : ffmpeg absent pour le MP3)."""
 
 
+def configure_ffmpeg(ffmpeg_path: Path | None) -> None:
+    """Pointe pydub vers un binaire ffmpeg explicite plutôt que le PATH.
+
+    Sans effet si `ffmpeg_path` est None (pydub cherche alors dans le PATH).
+    """
+    if ffmpeg_path is None:
+        return
+    AudioSegment.converter = str(ffmpeg_path)
+    ffprobe = ffmpeg_path.with_name(ffmpeg_path.name.replace("ffmpeg", "ffprobe"))
+    if ffprobe.exists():
+        AudioSegment.ffprobe = str(ffprobe)
+
+
 def concatenate_wavs(wav_paths: list[Path], silence_ms: int = 100) -> AudioSegment:
     """Concatène des fichiers WAV en un seul segment, avec un court silence entre eux."""
     if not wav_paths:

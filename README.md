@@ -40,7 +40,7 @@ AudioForge est une application web auto-hébergée qui s'appuie sur [Piper](http
 - **Python 3.11+** (3.11 ou 3.12 recommandé)
 - **Node.js 18+** (20 recommandé)
 - **ffmpeg** (pour l'export MP3) :
-  - Windows : `winget install Gyan.FFmpeg` (ou [gyan.dev](https://www.gyan.dev/ffmpeg/builds/))
+  - Windows : `winget install Gyan.FFmpeg` (ou téléchargez le zip sur [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) et renseignez `FFMPEG_PATH=...\bin\ffmpeg.exe` dans `.env` — pas besoin de toucher au PATH)
   - macOS : `brew install ffmpeg`
   - Debian/Ubuntu : `sudo apt install ffmpeg`
   - *Pas de ffmpeg ? Mettez `OUTPUT_FORMAT=wav` dans `.env` — tout fonctionne, en WAV.*
@@ -127,6 +127,7 @@ Copiez `.env.example` vers `.env` (à la racine) pour personnaliser. Tout a une 
 | `MAX_TEXT_CHARS` | `200000` | Longueur max du texte |
 | `CHUNK_CHAR_LIMIT` | `800` | Taille des segments envoyés au moteur TTS |
 | `OUTPUT_FORMAT` | `mp3` | `mp3` (ffmpeg requis) ou `wav` |
+| `FFMPEG_PATH` | *(vide)* | Chemin explicite vers `ffmpeg.exe` s'il n'est pas dans le PATH |
 | `CORS_ORIGINS` | `http://localhost:3000` | Origines autorisées |
 | `NEXT_PUBLIC_API_URL` | `http://localhost:8000` | URL de l'API vue par le frontend |
 
