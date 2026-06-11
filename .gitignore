@@ -32,8 +32,9 @@ storage/
 .env.local
 .env*.local
 
-# IDE / OS
+# IDE / OS / outillage local
 .vscode/
 .idea/
+.claude/
 .DS_Store
 Thumbs.db

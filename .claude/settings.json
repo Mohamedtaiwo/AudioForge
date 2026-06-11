@@ -1,7 +1,0 @@
-{
-  "permissions": {
-    "allow": [
-      "PowerShell($dest = \"$env:LOCALAPPDATA\\\\AudioForge\"; New-Item -ItemType Directory -Force \"$dest\" | Out-Null; curl.exe -sL -o \"$dest\\\\ffmpeg.zip\" \"https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip\"; if \\($LASTEXITCODE -eq 0\\) { Expand-Archive -Path \"$dest\\\\ffmpeg.zip\" -DestinationPath \"$dest\\\\ffmpeg\" -Force; Remove-Item \"$dest\\\\ffmpeg.zip\" -Confirm:$false; $exe = Get-ChildItem -Path \"$dest\\\\ffmpeg\" -Recurse -Filter ffmpeg.exe | Select-Object -First 1; Write-Output \"FFMPEG_EXE=$\\($exe.FullName\\)\"; & $exe.FullName -version | Select-Object -First 1 } else { Write-Output \"DOWNLOAD_FAILED=$LASTEXITCODE\" })"
-    ]
-  }
-}
