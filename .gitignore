@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+
+# Node / Next.js
+node_modules/
+frontend/.next/
+frontend/out/
+*.tsbuildinfo
+npm-debug.log*
+
+# Modèles TTS (volumineux — téléchargés via backend/scripts/download_voices.py)
+models/
+*.onnx
+*.onnx.json
+
+# Données générées localement
+storage/
+*.mp3
+*.wav
+*.db
+*.sqlite3
+
+# Environnement / secrets
+.env
+.env.local
+.env*.local
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

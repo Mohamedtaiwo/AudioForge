@@ -1,0 +1,56 @@
+"""Schémas Pydantic exposés par l'API."""
+
+from typing import Literal
+
+from pydantic import BaseModel
+
+JobStatusValue = Literal["pending", "processing", "done", "error"]
+
+
+class VoiceOut(BaseModel):
+    id: str
+    name: str
+    language: str
+    quality: str = ""
+
+
+class JobCreated(BaseModel):
+    job_id: str
+    status_url: str
+
+
+class GenerationResult(BaseModel):
+    audio_url: str
+    filename: str
+    duration_seconds: float
+    characters: int
+    voice: str
+    speed: float
+
+
+class JobStatusOut(BaseModel):
+    job_id: str
+    status: JobStatusValue
+    progress: int
+    error: str | None = None
+    result: GenerationResult | None = None
+
+
+class HistoryItem(BaseModel):
+    id: str
+    created_at: str
+    title: str
+    filename: str
+    audio_url: str
+    voice: str
+    speed: float
+    characters: int
+    duration_seconds: float
+    source: str
+
+
+class HealthOut(BaseModel):
+    status: str
+    engine: str
+    voices: int
+    version: str

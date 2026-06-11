@@ -1,0 +1,45 @@
+"""Point d'entrée FastAPI — fabrique d'application avec injection des dépendances.
+
+`create_app()` accepte des `settings` et un `engine` personnalisés, ce qui permet
+aux tests d'injecter un moteur factice sans toucher au reste de l'application.
+"""
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app import __version__
+from app.api.routes import router
+from app.config import Settings, get_settings
+from app.core.tts import TTSEngine, create_engine
+from app.jobs import JobStore
+
+
+def create_app(*, settings: Settings | None = None, engine: TTSEngine | None = None) -> FastAPI:
+    settings = settings or get_settings()
+    settings.ensure_dirs()
+
+    app = FastAPI(
+        title="AudioForge API",
+        description="Synthèse vocale 100 % locale : texte / PDF / TXT / DOCX vers MP3.",
+        version=__version__,
+    )
+    app.state.settings = settings
+    app.state.engine = engine or create_engine(settings)
+    app.state.jobs = JobStore()
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origin_list,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    app.include_router(router)
+    return app
+
+
+app = create_app()
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run("app.main:app", host="127.0.0.1", port=8000, reload=True)

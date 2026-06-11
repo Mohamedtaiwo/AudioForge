@@ -1,0 +1,278 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Dropzone } from "@/components/Dropzone";
+import { Header } from "@/components/Header";
+import { HistoryPanel } from "@/components/HistoryPanel";
+import { PlayerCard, type Track } from "@/components/PlayerCard";
+import { SpeedSlider } from "@/components/SpeedSlider";
+import { VoiceSelect } from "@/components/VoiceSelect";
+import { SpinnerIcon } from "@/components/icons";
+import {
+  deleteHistoryItem,
+  fetchHealth,
+  fetchHistory,
+  fetchStatus,
+  fetchVoices,
+  startGeneration,
+  type Health,
+  type HistoryItem,
+  type Voice,
+} from "@/lib/api";
+import { formatNumber } from "@/lib/format";
+
+const MAX_TEXT_CHARS = 200_000;
+const POLL_INTERVAL_MS = 600;
+
+type SourceTab = "text" | "file";
+type Phase = "idle" | "generating";
+
+export default function Page() {
+  const [health, setHealth] = useState<Health | null>(null);
+  const [voices, setVoices] = useState<Voice[]>([]);
+  const [voicesLoaded, setVoicesLoaded] = useState(false);
+  const [history, setHistory] = useState<HistoryItem[]>([]);
+
+  const [tab, setTab] = useState<SourceTab>("text");
+  const [text, setText] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [voice, setVoice] = useState("");
+  const [speed, setSpeed] = useState(1.0);
+
+  const [phase, setPhase] = useState<Phase>("idle");
+  const [progress, setProgress] = useState(0);
+  const [error, setError] = useState("");
+  const [track, setTrack] = useState<Track | null>(null);
+
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const refreshHistory = useCallback(() => {
+    fetchHistory()
+      .then(setHistory)
+      .catch(() => setHistory([]));
+  }, []);
+
+  useEffect(() => {
+    fetchHealth()
+      .then(setHealth)
+      .catch(() => setHealth(null));
+    fetchVoices()
+      .then((list) => {
+        setVoices(list);
+        const preferred = list.find((v) => v.language.startsWith("fr")) ?? list[0];
+        if (preferred) setVoice((current) => current || preferred.id);
+      })
+      .catch(() => setVoices([]))
+      .finally(() => setVoicesLoaded(true));
+    refreshHistory();
+    return () => {
+      if (pollRef.current) clearInterval(pollRef.current);
+    };
+  }, [refreshHistory]);
+
+  const stopPolling = () => {
+    if (pollRef.current) {
+      clearInterval(pollRef.current);
+      pollRef.current = null;
+    }
+  };
+
+  const generate = async () => {
+    setError("");
+    setPhase("generating");
+    setProgress(0);
+
+    const form = new FormData();
+    form.set("voice", voice);
+    form.set("speed", String(speed));
+    if (tab === "file" && file) form.set("file", file);
+    else form.set("text", text);
+
+    let jobId: string;
+    try {
+      ({ job_id: jobId } = await startGeneration(form));
+    } catch (exception) {
+      setError(exception instanceof Error ? exception.message : "Erreur inattendue.");
+      setPhase("idle");
+      return;
+    }
+
+    pollRef.current = setInterval(() => {
+      fetchStatus(jobId)
+        .then((status) => {
+          setProgress(status.progress);
+          if (status.status === "done" && status.result) {
+            stopPolling();
+            setPhase("idle");
+            setTrack({
+              audioUrl: status.result.audio_url,
+              filename: status.result.filename,
+              title:
+                tab === "file" && file ? file.name : text.trim().slice(0, 60) || "Génération",
+              voice: status.result.voice,
+              characters: status.result.characters,
+            });
+            refreshHistory();
+          } else if (status.status === "error") {
+            stopPolling();
+            setPhase("idle");
+            setError(status.error ?? "La génération a échoué.");
+          }
+        })
+        .catch((exception: unknown) => {
+          stopPolling();
+          setPhase("idle");
+          setError(exception instanceof Error ? exception.message : "Erreur inattendue.");
+        });
+    }, POLL_INTERVAL_MS);
+  };
+
+  const playHistoryItem = (item: HistoryItem) => {
+    setTrack({
+      audioUrl: item.audio_url,
+      filename: item.filename,
+      title: item.title,
+      voice: item.voice,
+      characters: item.characters,
+    });
+  };
+
+  const removeHistoryItem = (item: HistoryItem) => {
+    deleteHistoryItem(item.id)
+      .then(() => {
+        if (track?.audioUrl === item.audio_url) setTrack(null);
+        refreshHistory();
+      })
+      .catch((exception: unknown) =>
+        setError(exception instanceof Error ? exception.message : "Suppression impossible."),
+      );
+  };
+
+  const generating = phase === "generating";
+  const hasInput = tab === "text" ? text.trim().length > 0 : file !== null;
+  const canGenerate = hasInput && voice !== "" && !generating;
+
+  return (
+    <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:py-12">
+      <Header health={health} />
+
+      <div className="mt-10 grid gap-8 lg:grid-cols-[1.2fr_1fr]">
+        {/* ------------------------------------------------ Colonne entrée */}
+        <section className="animate-rise space-y-5">
+          {/* Onglets source */}
+          <div className="flex gap-1 rounded-xl border border-coal-800 bg-coal-900 p-1">
+            {(
+              [
+                ["text", "Coller du texte"],
+                ["file", "Importer un fichier"],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setTab(key)}
+                className={`flex-1 rounded-lg px-4 py-2 text-sm font-medium transition ${
+                  tab === key
+                    ? "bg-coal-800 text-stone-100 shadow-inner"
+                    : "text-stone-500 hover:text-stone-300"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {tab === "text" ? (
+            <div>
+              <textarea
+                value={text}
+                onChange={(event) => setText(event.target.value)}
+                maxLength={MAX_TEXT_CHARS}
+                rows={9}
+                placeholder="Collez ici le texte à transformer en audio…"
+                className="w-full resize-y rounded-xl border border-coal-800 bg-coal-900 px-4 py-3 text-sm leading-relaxed text-stone-200 placeholder:text-stone-600 outline-none transition focus:border-ember-600"
+              />
+              <p className="mt-1 text-right font-mono text-[11px] text-stone-600">
+                {formatNumber(text.length)} / {formatNumber(MAX_TEXT_CHARS)}
+              </p>
+            </div>
+          ) : (
+            <Dropzone file={file} onFileChange={setFile} onError={setError} />
+          )}
+
+          {/* Options */}
+          <div className="space-y-4 rounded-2xl border border-coal-800 bg-coal-900/60 p-5">
+            <div>
+              <label className="mb-2 block text-sm text-stone-400">Voix</label>
+              <VoiceSelect voices={voices} value={voice} onChange={setVoice} loaded={voicesLoaded} />
+            </div>
+            <SpeedSlider value={speed} onChange={setSpeed} />
+          </div>
+
+          {/* Action */}
+          <button
+            type="button"
+            onClick={generate}
+            disabled={!canGenerate}
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-br from-ember-400 to-ember-600 px-6 py-3.5 font-display text-base font-semibold text-coal-950 shadow-ember-strong transition enabled:hover:brightness-110 enabled:active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none"
+          >
+            {generating ? (
+              <>
+                <SpinnerIcon /> Synthèse en cours…
+              </>
+            ) : (
+              "Générer l’audio"
+            )}
+          </button>
+
+          {generating && (
+            <div className="animate-rise">
+              <div className="h-2 overflow-hidden rounded-full bg-coal-800">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-ember-600 via-ember-300 to-ember-600 bg-[length:200%_100%] animate-shimmer transition-[width] duration-500"
+                  style={{ width: `${Math.max(progress, 2)}%` }}
+                />
+              </div>
+              <p className="mt-1.5 text-right font-mono text-[11px] text-stone-500">{progress}%</p>
+            </div>
+          )}
+
+          {error && (
+            <p
+              role="alert"
+              className="animate-rise rounded-xl border border-red-900/60 bg-red-950/40 px-4 py-3 text-sm text-red-300"
+            >
+              {error}
+            </p>
+          )}
+        </section>
+
+        {/* ------------------------------------------------ Colonne résultat */}
+        <aside className="space-y-8">
+          {track ? (
+            <PlayerCard track={track} />
+          ) : (
+            <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-coal-800 px-6 py-12 text-center">
+              <p className="font-display text-stone-500">Prêt à forger</p>
+              <p className="text-xs text-stone-600">
+                Le lecteur audio apparaîtra ici après la génération.
+              </p>
+            </div>
+          )}
+
+          <HistoryPanel
+            items={history}
+            onPlay={playHistoryItem}
+            onDelete={removeHistoryItem}
+            currentUrl={track?.audioUrl ?? null}
+          />
+        </aside>
+      </div>
+
+      <footer className="mt-16 border-t border-coal-800/60 pt-6 text-center font-mono text-[11px] text-stone-600">
+        AudioForge — open source (MIT) · propulsé par Piper TTS · vos données ne quittent jamais
+        cette machine
+      </footer>
+    </main>
+  );
+}

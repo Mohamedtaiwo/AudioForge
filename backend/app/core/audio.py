@@ -1,0 +1,48 @@
+"""Assemblage des segments audio et export final (MP3 via ffmpeg, ou WAV)."""
+
+from pathlib import Path
+
+from pydub import AudioSegment
+
+
+class AudioExportError(RuntimeError):
+    """Échec de l'export audio (typiquement : ffmpeg absent pour le MP3)."""
+
+
+def concatenate_wavs(wav_paths: list[Path], silence_ms: int = 100) -> AudioSegment:
+    """Concatène des fichiers WAV en un seul segment, avec un court silence entre eux."""
+    if not wav_paths:
+        raise ValueError("Aucun segment audio à concaténer.")
+
+    combined: AudioSegment | None = None
+    silence: AudioSegment | None = None
+    for path in wav_paths:
+        segment = AudioSegment.from_wav(str(path))
+        if combined is None:
+            combined = segment
+            silence = AudioSegment.silent(duration=silence_ms, frame_rate=segment.frame_rate)
+        else:
+            assert silence is not None
+            combined = combined + silence + segment
+    assert combined is not None
+    return combined
+
+
+def export_audio(segment: AudioSegment, output_path: Path, *, bitrate: str = "128k") -> float:
+    """Exporte `segment` vers `output_path` (format déduit de l'extension).
+
+    Retourne la durée en secondes. L'export WAV ne nécessite pas ffmpeg.
+    """
+    audio_format = output_path.suffix.lstrip(".").lower() or "mp3"
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if audio_format == "mp3":
+            segment.export(str(output_path), format="mp3", bitrate=bitrate)
+        else:
+            segment.export(str(output_path), format=audio_format)
+    except FileNotFoundError as exc:
+        raise AudioExportError(
+            "ffmpeg introuvable : installez-le pour exporter en MP3 "
+            "(ou définissez OUTPUT_FORMAT=wav)."
+        ) from exc
+    return len(segment) / 1000.0
