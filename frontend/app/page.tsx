@@ -1,11 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AddVoicePanel } from "@/components/AddVoicePanel";
 import { Dropzone } from "@/components/Dropzone";
 import { Header } from "@/components/Header";
 import { HistoryPanel } from "@/components/HistoryPanel";
 import { PlayerCard, type Track } from "@/components/PlayerCard";
 import { SpeedSlider } from "@/components/SpeedSlider";
+import { VoicePreviewButton } from "@/components/VoicePreviewButton";
 import { VoiceSelect } from "@/components/VoiceSelect";
 import { CloseIcon, SpinnerIcon } from "@/components/icons";
 import {
@@ -58,10 +60,7 @@ export default function Page() {
       .catch(() => setHistory([]));
   }, []);
 
-  useEffect(() => {
-    fetchHealth()
-      .then(setHealth)
-      .catch(() => setHealth(null));
+  const loadVoices = useCallback(() => {
     fetchVoices()
       .then((list) => {
         setVoices(list);
@@ -70,11 +69,18 @@ export default function Page() {
       })
       .catch(() => setVoices([]))
       .finally(() => setVoicesLoaded(true));
+    fetchHealth()
+      .then(setHealth)
+      .catch(() => setHealth(null));
+  }, []);
+
+  useEffect(() => {
+    loadVoices();
     refreshHistory();
     return () => {
       if (pollRef.current) clearInterval(pollRef.current);
     };
-  }, [refreshHistory]);
+  }, [loadVoices, refreshHistory]);
 
   const stopPolling = () => {
     if (pollRef.current) {
@@ -235,10 +241,22 @@ export default function Page() {
           <div className="space-y-4 rounded-2xl border border-coal-800 bg-coal-900/60 p-5">
             <div>
               <label className="mb-2 block text-sm text-stone-400">Voix</label>
-              <VoiceSelect voices={voices} value={voice} onChange={setVoice} loaded={voicesLoaded} />
+              <div className="flex items-center gap-2">
+                <div className="min-w-0 flex-1">
+                  <VoiceSelect
+                    voices={voices}
+                    value={voice}
+                    onChange={setVoice}
+                    loaded={voicesLoaded}
+                  />
+                </div>
+                <VoicePreviewButton voiceId={voice} speed={speed} />
+              </div>
             </div>
             <SpeedSlider value={speed} onChange={setSpeed} />
           </div>
+
+          <AddVoicePanel onInstalled={loadVoices} />
 
           {/* Action */}
           <button

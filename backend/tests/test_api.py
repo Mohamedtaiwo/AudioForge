@@ -50,6 +50,34 @@ def test_list_voices(client: TestClient) -> None:
     assert voices[0]["language"]
 
 
+def test_voices_catalog(client: TestClient) -> None:
+    catalog = client.get("/api/voices/catalog").json()
+    ids = {item["id"] for item in catalog}
+    assert "fr_FR-siwis-medium" in ids
+    # Rien d'installé dans le dossier temporaire des tests.
+    assert all(item["installed"] is False for item in catalog)
+
+
+def test_voice_preview(client: TestClient) -> None:
+    response = client.get("/api/voices/fake-fr/preview")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "audio/wav"
+    assert len(response.content) > 44
+
+
+def test_voice_preview_unknown_returns_404(client: TestClient) -> None:
+    assert client.get("/api/voices/inconnue/preview").status_code == 404
+
+
+def test_voice_download_rejects_unknown(client: TestClient) -> None:
+    response = client.post("/api/voices/download", json={"voice_id": "xx-yy-zz"})
+    assert response.status_code == 400
+
+
+def test_voice_download_status_unknown_returns_404(client: TestClient) -> None:
+    assert client.get("/api/voices/download/fr_FR-siwis-medium").status_code == 404
+
+
 def test_generate_from_text_full_flow(client: TestClient) -> None:
     result = _generate(client)
     assert result["response"].status_code == 202

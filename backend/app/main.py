@@ -16,6 +16,7 @@ from app.api.routes import router
 from app.config import Settings, get_settings
 from app.core.audio import configure_ffmpeg
 from app.core.tts import TTSEngine, create_engine
+from app.core.voices import VoiceDownloader
 from app.jobs import JobManager
 
 
@@ -44,6 +45,7 @@ def create_app(*, settings: Settings | None = None, engine: TTSEngine | None = N
     app.state.settings = settings
     app.state.engine = resolved_engine
     app.state.jobs = manager
+    app.state.voices = VoiceDownloader(settings.voices_dir)
 
     app.add_middleware(
         CORSMiddleware,

@@ -16,15 +16,33 @@ from fastapi.responses import FileResponse
 from app import __version__, db
 from app.config import Settings
 from app.core.extraction import SUPPORTED_EXTENSIONS, ExtractionError, extract_text
-from app.core.tts.base import TTSEngine
+from app.core.normalize import language_code
+from app.core.tts.base import TTSEngine, VoiceNotFoundError
+from app.core.voices import SUGGESTED_VOICES, VoiceDownloader, is_installed
 from app.jobs import JobManager
-from app.schemas import HealthOut, HistoryItem, JobCreated, JobStatusOut, VoiceOut
+from app.schemas import (
+    HealthOut,
+    HistoryItem,
+    JobCreated,
+    JobStatusOut,
+    VoiceCatalogItem,
+    VoiceDownloadRequest,
+    VoiceDownloadStatus,
+    VoiceOut,
+)
 
 router = APIRouter(prefix="/api")
 
 SPEED_MIN, SPEED_MAX = 0.5, 2.0
 _SAFE_FILENAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 _MEDIA_TYPES = {".mp3": "audio/mpeg", ".wav": "audio/wav"}
+
+# Phrase d'aperçu par langue (langue de la voix ; repli français).
+_PREVIEW_SAMPLES = {
+    "fr": "Bonjour, ceci est un aperçu de cette voix de synthèse.",
+    "en": "Hello, this is a preview of this synthetic voice.",
+}
+_PREVIEW_FALLBACK = "AudioForge."
 
 
 def _settings(request: Request) -> Settings:
@@ -37,6 +55,10 @@ def _engine(request: Request) -> TTSEngine:
 
 def _jobs(request: Request) -> JobManager:
     return request.app.state.jobs
+
+
+def _voices(request: Request) -> VoiceDownloader:
+    return request.app.state.voices
 
 
 @router.get("/health", response_model=HealthOut)
@@ -59,6 +81,60 @@ def list_voices(request: Request) -> list[VoiceOut]:
         VoiceOut(id=voice.id, name=voice.name, language=voice.language, quality=voice.quality)
         for voice in _engine(request).list_voices()
     ]
+
+
+@router.get("/voices/catalog", response_model=list[VoiceCatalogItem])
+def voices_catalog(request: Request) -> list[VoiceCatalogItem]:
+    voices_dir = _settings(request).voices_dir
+    return [
+        VoiceCatalogItem(
+            id=item["id"],
+            language=item["language"],
+            quality=item["quality"],
+            installed=is_installed(item["id"], voices_dir),
+        )
+        for item in SUGGESTED_VOICES
+    ]
+
+
+@router.get("/voices/{voice_id}/preview")
+def voice_preview(voice_id: str, request: Request, speed: float = 1.0) -> FileResponse:
+    """Synthétise (et met en cache) un court échantillon de la voix, en WAV."""
+    engine = _engine(request)
+    settings = _settings(request)
+    try:
+        voice = engine.get_voice(voice_id)
+    except VoiceNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    speed = min(max(speed, SPEED_MIN), SPEED_MAX)
+    if not _SAFE_FILENAME.fullmatch(voice_id):
+        raise HTTPException(status_code=400, detail="Identifiant de voix invalide.")
+    sample_path = settings.previews_dir / f"{voice_id}_{speed:.2f}.wav"
+    if not sample_path.exists():
+        text = _PREVIEW_SAMPLES.get(language_code(voice.language), _PREVIEW_FALLBACK)
+        engine.synthesize_to_wav(text, voice_id, speed, sample_path)
+    return FileResponse(sample_path, media_type="audio/wav")
+
+
+@router.post("/voices/download", status_code=202, response_model=VoiceDownloadStatus)
+def download_voice_endpoint(payload: VoiceDownloadRequest, request: Request) -> VoiceDownloadStatus:
+    known = {item["id"] for item in SUGGESTED_VOICES}
+    if payload.voice_id not in known:
+        raise HTTPException(status_code=400, detail="Voix absente du catalogue.")
+    if not _voices(request).start(payload.voice_id):
+        raise HTTPException(status_code=409, detail="Téléchargement déjà en cours.")
+    return VoiceDownloadStatus(voice_id=payload.voice_id, status="downloading", progress=0)
+
+
+@router.get("/voices/download/{voice_id}", response_model=VoiceDownloadStatus)
+def download_voice_status(voice_id: str, request: Request) -> VoiceDownloadStatus:
+    state = _voices(request).status(voice_id)
+    if state is None:
+        raise HTTPException(status_code=404, detail="Aucun téléchargement pour cette voix.")
+    return VoiceDownloadStatus(
+        voice_id=voice_id, status=state.status, progress=state.progress, error=state.error
+    )
 
 
 @router.post("/generate", response_model=JobCreated, status_code=202)

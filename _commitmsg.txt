@@ -1,0 +1,17 @@
+Phase 2 - Apercu et gestion des voix
+
+- app/core/voices.py : logique de catalogue et de telechargement extraite
+  du script CLI (DRY) ; VoiceDownloader gere les telechargements de fond
+  avec progression (un thread par voix).
+- Apercu de voix : GET /api/voices/{id}/preview synthetise et met en cache
+  un court echantillon WAV (selon la langue de la voix).
+- Catalogue : GET /api/voices/catalog (drapeau installee) ; telechargement
+  depuis l UI : POST /api/voices/download + GET /api/voices/download/{id}.
+- Frontend : bouton d apercu a cote du selecteur de voix, panneau
+  Ajouter une voix (catalogue + installation avec progression, rafraichit
+  la liste une fois installee).
+- Tests : test_voices.py (repo_path, is_installed, downloader succes/erreur
+  monkeypatches) + endpoints catalog/preview/download. 73 tests OK ;
+  typecheck + lint frontend OK.
+
+Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>

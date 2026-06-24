@@ -17,6 +17,8 @@ AudioForge est une application web auto-hébergée qui s'appuie sur [Piper](http
 
 - 📝 **Coller du texte** ou **glisser-déposer un fichier** (PDF, TXT, DOCX)
 - 🗣️ **Choix de la voix** (multilingue, dont le français — `fr_FR-siwis-medium`) et de la **vitesse** (0.5× à 2×)
+- 🔊 **Aperçu de voix** : écoutez un échantillon de ~2 s avant de lancer une longue génération
+- ⬇️ **Téléchargement des voix depuis l'interface** (catalogue intégré, sans ligne de commande)
 - ✂️ **Découpage automatique** des textes longs en segments, puis **concaténation propre** des audios
 - 🧹 **Texte préparé pour l'oral** : nombres, pourcentages, montants, acronymes et abréviations
   convertis en mots (fr/en) ; PDF nettoyés (césures recollées, en-têtes/pieds/numéros de page retirés)
@@ -144,6 +146,10 @@ Documentation interactive : **http://localhost:8000/docs** (Swagger généré pa
 |---|---|---|
 | `GET` | `/api/health` | État du service, moteur actif, nombre de voix |
 | `GET` | `/api/voices` | Voix installées |
+| `GET` | `/api/voices/catalog` | Catalogue de voix (avec drapeau « installée ») |
+| `GET` | `/api/voices/{id}/preview` | Échantillon audio d'une voix (`?speed=`) |
+| `POST` | `/api/voices/download` | Télécharge une voix (`{voice_id}`) en arrière-plan |
+| `GET` | `/api/voices/download/{id}` | Progression du téléchargement d'une voix |
 | `POST` | `/api/generate` | Lance une génération (multipart : `text` **ou** `file`, `voice`, `speed`) → `202 {job_id}` |
 | `GET` | `/api/status/{job_id}` | Statut, progression, segment X/Y, ETA, texte en cours, résultat |
 | `POST` | `/api/jobs/{job_id}/cancel` | Annule une génération en cours |
@@ -207,7 +213,7 @@ La CI GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) rejo
 - [x] Jobs persistés + reprise après redémarrage/crash + annulation
 - [x] Historique SQLite (ré-écoute, re-téléchargement, suppression)
 - [x] Normalisation du texte pour l'oral + nettoyage PDF + tags ID3
-- [ ] Téléchargement des voix depuis l'UI
+- [x] Aperçu de voix + téléchargement des voix depuis l'UI
 - [ ] Moteurs supplémentaires via `TTSEngine` (Kokoro, XTTS)
 - [ ] Export par chapitres (un MP3 par section de document)
 - [ ] File d'attente persistante (reprise après redémarrage)

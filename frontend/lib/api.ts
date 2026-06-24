@@ -18,6 +18,22 @@ export interface Health {
   max_upload_mb: number;
 }
 
+export interface VoiceCatalogItem {
+  id: string;
+  language: string;
+  quality: string;
+  installed: boolean;
+}
+
+export type DownloadState = "downloading" | "done" | "error";
+
+export interface VoiceDownloadStatus {
+  voice_id: string;
+  status: DownloadState;
+  progress: number;
+  error: string | null;
+}
+
 export interface GenerationResult {
   audio_url: string;
   filename: string;
@@ -81,6 +97,19 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const fetchHealth = (): Promise<Health> => request("/api/health");
 export const fetchVoices = (): Promise<Voice[]> => request("/api/voices");
+export const fetchVoiceCatalog = (): Promise<VoiceCatalogItem[]> =>
+  request("/api/voices/catalog");
+export const fetchVoiceDownloadStatus = (voiceId: string): Promise<VoiceDownloadStatus> =>
+  request(`/api/voices/download/${voiceId}`);
+export const startVoiceDownload = (voiceId: string): Promise<VoiceDownloadStatus> =>
+  request("/api/voices/download", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ voice_id: voiceId }),
+  });
+
+export const voicePreviewUrl = (voiceId: string, speed: number): string =>
+  apiUrl(`/api/voices/${voiceId}/preview?speed=${speed.toFixed(2)}`);
 export const fetchHistory = (): Promise<HistoryItem[]> => request("/api/history");
 export const fetchStatus = (jobId: string): Promise<JobStatus> =>
   request(`/api/status/${jobId}`);

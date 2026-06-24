@@ -14,6 +14,24 @@ class VoiceOut(BaseModel):
     quality: str = ""
 
 
+class VoiceCatalogItem(BaseModel):
+    id: str
+    language: str
+    quality: str
+    installed: bool
+
+
+class VoiceDownloadRequest(BaseModel):
+    voice_id: str
+
+
+class VoiceDownloadStatus(BaseModel):
+    voice_id: str
+    status: str  # downloading | done | error
+    progress: int
+    error: str | None = None
+
+
 class JobCreated(BaseModel):
     job_id: str
     status_url: str
