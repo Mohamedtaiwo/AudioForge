@@ -18,7 +18,9 @@ AudioForge est une application web auto-hébergée qui s'appuie sur [Piper](http
 - 📝 **Coller du texte** ou **glisser-déposer un fichier** (PDF, TXT, DOCX)
 - 🗣️ **Choix de la voix** (multilingue, dont le français — `fr_FR-siwis-medium`) et de la **vitesse** (0.5× à 2×)
 - ✂️ **Découpage automatique** des textes longs en segments, puis **concaténation propre** des audios
-- ⏳ **Traitement asynchrone** avec barre de progression (polling `GET /api/status/{job_id}`)
+- ⏳ **Traitement asynchrone** avec progression détaillée (segment X/Y + temps restant estimé)
+- 💪 **Robuste sur les longs documents** : jobs persistés en SQLite, **reprise automatique** après
+  redémarrage/crash (le travail déjà synthétisé n'est jamais reperdu), et **annulation** en un clic
 - 🎧 **Lecteur audio intégré** + **téléchargement MP3**
 - 🕘 **Historique des générations** (SQLite) : ré-écoute, re-téléchargement, suppression
 - 🔌 **Interface `TTSEngine` abstraite** : Piper aujourd'hui, Kokoro/XTTS branchables demain
@@ -140,7 +142,8 @@ Documentation interactive : **http://localhost:8000/docs** (Swagger généré pa
 | `GET` | `/api/health` | État du service, moteur actif, nombre de voix |
 | `GET` | `/api/voices` | Voix installées |
 | `POST` | `/api/generate` | Lance une génération (multipart : `text` **ou** `file`, `voice`, `speed`) → `202 {job_id}` |
-| `GET` | `/api/status/{job_id}` | Statut + progression (0–100) + résultat |
+| `GET` | `/api/status/{job_id}` | Statut, progression, segment X/Y, ETA, texte en cours, résultat |
+| `POST` | `/api/jobs/{job_id}/cancel` | Annule une génération en cours |
 | `GET` | `/api/audio/{filename}` | Fichier audio (`?download=true` pour forcer le téléchargement) |
 | `GET` | `/api/history` | Historique des générations |
 | `DELETE` | `/api/history/{id}` | Supprime une génération (fichier inclus) |
@@ -197,7 +200,8 @@ La CI GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) rejo
 ## 🗺️ Roadmap
 
 - [x] MVP : texte/fichier → MP3, voix/vitesse, player + téléchargement
-- [x] Traitement asynchrone + barre de progression
+- [x] Traitement asynchrone + progression détaillée (segment X/Y, ETA)
+- [x] Jobs persistés + reprise après redémarrage/crash + annulation
 - [x] Historique SQLite (ré-écoute, re-téléchargement, suppression)
 - [ ] Téléchargement des voix depuis l'UI
 - [ ] Moteurs supplémentaires via `TTSEngine` (Kokoro, XTTS)

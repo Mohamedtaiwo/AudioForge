@@ -27,12 +27,16 @@ export interface GenerationResult {
   speed: number;
 }
 
-export type JobState = "pending" | "processing" | "done" | "error";
+export type JobState = "pending" | "processing" | "done" | "error" | "cancelled";
 
 export interface JobStatus {
   job_id: string;
   status: JobState;
   progress: number;
+  chunks_done: number;
+  chunks_total: number;
+  eta_seconds: number | null;
+  current_text: string | null;
   error: string | null;
   result: GenerationResult | null;
 }
@@ -85,3 +89,6 @@ export const deleteHistoryItem = (id: string): Promise<void> =>
 
 export const startGeneration = (form: FormData): Promise<{ job_id: string }> =>
   request("/api/generate", { method: "POST", body: form });
+
+export const cancelGeneration = (jobId: string): Promise<{ status: string }> =>
+  request(`/api/jobs/${jobId}/cancel`, { method: "POST" });

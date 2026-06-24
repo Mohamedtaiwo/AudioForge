@@ -1,123 +1,296 @@
-"""Gestion des tâches de génération : suivi en mémoire + pipeline texte -> audio."""
+"""File de génération persistante : worker unique, reprise après redémarrage, annulation.
 
+Source de vérité : la table `jobs` en base. Le texte source et les WAV par segment
+vivent sous `storage/jobs/{id}/` et ne sont supprimés qu'après export final réussi —
+ce qui permet de reprendre un job interrompu exactement là où il s'est arrêté.
+"""
+
+import queue
 import shutil
+import threading
+import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from threading import RLock
+from pathlib import Path
 
 from app import db
 from app.config import Settings
 from app.core.audio import concatenate_wavs, export_audio
 from app.core.chunking import split_text
 from app.core.tts.base import TTSEngine
-from app.schemas import GenerationResult, JobStatusValue
+from app.schemas import GenerationResult, JobStatusOut
+
+# Lissage exponentiel du temps par segment (poids du nouvel échantillon).
+_ETA_SMOOTHING = 0.3
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 @dataclass
-class Job:
-    """État d'une génération en cours ou terminée."""
+class JobRuntime:
+    """État volatile d'un job : drapeau d'annulation et timing pour l'ETA.
 
-    id: str
-    text: str
-    voice: str
-    speed: float
-    title: str
-    source: str
-    status: JobStatusValue = "pending"
-    progress: int = 0
-    error: str | None = None
-    result: GenerationResult | None = None
-
-
-@dataclass
-class JobStore:
-    """Registre thread-safe des jobs (en mémoire : l'app est mono-instance et locale)."""
-
-    _jobs: dict[str, Job] = field(default_factory=dict)
-    _lock: RLock = field(default_factory=RLock)
-
-    def create(self, *, text: str, voice: str, speed: float, title: str, source: str) -> Job:
-        job = Job(
-            id=uuid.uuid4().hex,
-            text=text,
-            voice=voice,
-            speed=speed,
-            title=title,
-            source=source,
-        )
-        with self._lock:
-            self._jobs[job.id] = job
-        return job
-
-    def get(self, job_id: str) -> Job | None:
-        with self._lock:
-            return self._jobs.get(job_id)
-
-    def update(self, job_id: str, **fields: object) -> None:
-        with self._lock:
-            job = self._jobs[job_id]
-            for key, value in fields.items():
-                setattr(job, key, value)
-
-
-def run_generation(job_id: str, *, store: JobStore, engine: TTSEngine, settings: Settings) -> None:
-    """Pipeline complet : découpage -> synthèse par segment -> concaténation -> export.
-
-    Conçu pour tourner en tâche de fond (FastAPI `BackgroundTasks`). Met à jour
-    la progression du job au fil des segments et enregistre l'historique en fin.
+    Reconstruit à chaque démarrage ; l'ETA se recalibre après une reprise.
     """
-    job = store.get(job_id)
-    if job is None:  # pragma: no cover - garde-fou
-        return
 
-    temp_dir = settings.audio_dir / f".tmp-{job_id}"
-    store.update(job_id, status="processing", progress=1)
-    try:
-        chunks = split_text(job.text, settings.chunk_char_limit)
-        if not chunks:
-            raise ValueError("Le texte est vide après nettoyage.")
+    cancel_requested: bool = False
+    seconds_per_chunk: float = 0.0
+    current_text: str | None = None
 
-        temp_dir.mkdir(parents=True, exist_ok=True)
-        wav_paths = []
-        for index, chunk in enumerate(chunks):
-            wav_path = temp_dir / f"{index:05d}.wav"
-            engine.synthesize_to_wav(chunk, job.voice, job.speed, wav_path)
-            wav_paths.append(wav_path)
-            store.update(job_id, progress=max(1, int((index + 1) / len(chunks) * 90)))
 
-        combined = concatenate_wavs(wav_paths, silence_ms=settings.inter_chunk_silence_ms)
-        store.update(job_id, progress=95)
+class JobManager:
+    """Producteur/consommateur : `enqueue()` pousse, un thread worker consomme."""
 
-        filename = f"{job_id}.{settings.output_format}"
-        duration = export_audio(
-            combined, settings.audio_dir / filename, bitrate=settings.mp3_bitrate
+    def __init__(self, settings: Settings, engine: TTSEngine) -> None:
+        self._settings = settings
+        self._engine = engine
+        self._queue: queue.Queue[str] = queue.Queue()
+        self._runtimes: dict[str, JobRuntime] = {}
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._worker: threading.Thread | None = None
+
+    # ------------------------------------------------------------------ cycle de vie
+    def start(self) -> None:
+        """Démarre le worker et remet en file les jobs inachevés (reprise)."""
+        for job_id in db.list_unfinished_job_ids(self._settings.db_path):
+            with self._lock:
+                self._runtimes[job_id] = JobRuntime()
+            self._queue.put(job_id)
+        self._worker = threading.Thread(
+            target=self._run_worker, name="audioforge-worker", daemon=True
         )
+        self._worker.start()
 
-        result = GenerationResult(
-            audio_url=f"/api/audio/{filename}",
-            filename=filename,
-            duration_seconds=round(duration, 2),
-            characters=len(job.text),
-            voice=job.voice,
-            speed=job.speed,
-        )
-        db.add_generation(
-            settings.db_path,
+    def stop(self) -> None:
+        self._stop.set()
+        self._queue.put("")  # sentinelle pour débloquer le worker
+        if self._worker is not None:
+            self._worker.join(timeout=5)
+
+    # ------------------------------------------------------------------ API publique
+    def enqueue(self, *, text: str, voice: str, speed: float, title: str, source: str) -> str:
+        """Crée un job persistant et le pousse dans la file. Retourne son identifiant."""
+        job_id = uuid.uuid4().hex
+        (self._settings.jobs_dir / job_id).mkdir(parents=True, exist_ok=True)
+        self._text_path(job_id).write_text(text, encoding="utf-8")
+        now = _now()
+        db.create_job(
+            self._settings.db_path,
             {
-                "id": job.id,
-                "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
-                "title": job.title,
-                "filename": filename,
-                "voice": job.voice,
-                "speed": job.speed,
-                "characters": len(job.text),
-                "duration_seconds": result.duration_seconds,
-                "source": job.source,
+                "id": job_id,
+                "status": "pending",
+                "progress": 0,
+                "total_chunks": 0,
+                "completed_chunks": 0,
+                "characters": len(text),
+                "voice": voice,
+                "speed": speed,
+                "title": title,
+                "source": source,
+                "output_format": self._settings.output_format,
+                "error": None,
+                "created_at": now,
+                "updated_at": now,
             },
         )
-        store.update(job_id, status="done", progress=100, result=result)
-    except Exception as exc:
-        store.update(job_id, status="error", progress=100, error=str(exc))
-    finally:
-        shutil.rmtree(temp_dir, ignore_errors=True)
+        with self._lock:
+            self._runtimes[job_id] = JobRuntime()
+        self._queue.put(job_id)
+        return job_id
+
+    def cancel(self, job_id: str) -> bool:
+        """Demande l'annulation d'un job. Retourne False s'il est inconnu ou déjà terminé."""
+        job = db.get_job(self._settings.db_path, job_id)
+        if job is None or job["status"] in db.TERMINAL_STATUSES:
+            return False
+        with self._lock:
+            runtime = self._runtimes.setdefault(job_id, JobRuntime())
+            runtime.cancel_requested = True
+        # Si le job n'a pas encore démarré, le marquer annulé tout de suite.
+        if job["status"] == "pending":
+            db.update_job(self._settings.db_path, job_id, updated_at=_now(), status="cancelled")
+            self._cleanup(job_id)
+        return True
+
+    def status(self, job_id: str) -> JobStatusOut | None:
+        job = db.get_job(self._settings.db_path, job_id)
+        if job is None:
+            return None
+        with self._lock:
+            runtime = self._runtimes.get(job_id)
+
+        eta_seconds: int | None = None
+        current_text: str | None = None
+        if job["status"] == "processing" and runtime and runtime.seconds_per_chunk > 0:
+            remaining = max(0, job["total_chunks"] - job["completed_chunks"])
+            eta_seconds = round(runtime.seconds_per_chunk * remaining)
+            current_text = runtime.current_text
+
+        result = None
+        if job["status"] == "done":
+            generation = db.get_generation(self._settings.db_path, job_id)
+            if generation is not None:
+                result = GenerationResult(
+                    audio_url=f"/api/audio/{generation['filename']}",
+                    filename=generation["filename"],
+                    duration_seconds=generation["duration_seconds"],
+                    characters=generation["characters"],
+                    voice=generation["voice"],
+                    speed=generation["speed"],
+                )
+
+        return JobStatusOut(
+            job_id=job["id"],
+            status=job["status"],
+            progress=job["progress"],
+            chunks_done=job["completed_chunks"],
+            chunks_total=job["total_chunks"],
+            eta_seconds=eta_seconds,
+            current_text=current_text,
+            error=job["error"],
+            result=result,
+        )
+
+    # ------------------------------------------------------------------ worker
+    def _run_worker(self) -> None:
+        while not self._stop.is_set():
+            job_id = self._queue.get()
+            if self._stop.is_set() or not job_id:
+                break
+            try:
+                self._process(job_id)
+            except Exception as exc:  # garde-fou : un job ne doit jamais tuer le worker
+                db.update_job(
+                    self._settings.db_path,
+                    job_id,
+                    updated_at=_now(),
+                    status="error",
+                    progress=100,
+                    error=f"Erreur inattendue : {exc}",
+                )
+
+    def _process(self, job_id: str) -> None:
+        job = db.get_job(self._settings.db_path, job_id)
+        if job is None:
+            return
+        with self._lock:
+            runtime = self._runtimes.setdefault(job_id, JobRuntime())
+        if runtime.cancel_requested:
+            db.update_job(self._settings.db_path, job_id, updated_at=_now(), status="cancelled")
+            self._cleanup(job_id)
+            return
+
+        text_path = self._text_path(job_id)
+        if not text_path.exists():
+            db.update_job(
+                self._settings.db_path,
+                job_id,
+                updated_at=_now(),
+                status="error",
+                progress=100,
+                error="Texte source introuvable (job corrompu).",
+            )
+            return
+
+        job_dir = self._settings.jobs_dir / job_id
+        job_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            chunks = split_text(
+                text_path.read_text(encoding="utf-8"), self._settings.chunk_char_limit
+            )
+            if not chunks:
+                raise ValueError("Le texte est vide après nettoyage.")
+
+            db.update_job(
+                self._settings.db_path,
+                job_id,
+                updated_at=_now(),
+                status="processing",
+                total_chunks=len(chunks),
+                progress=max(1, job["progress"]),
+            )
+
+            wav_paths: list[Path] = []
+            for index, chunk in enumerate(chunks):
+                if runtime.cancel_requested:
+                    db.update_job(
+                        self._settings.db_path, job_id, updated_at=_now(), status="cancelled"
+                    )
+                    self._cleanup(job_id)
+                    return
+
+                wav_path = job_dir / f"{index:05d}.wav"
+                if not wav_path.exists():  # reprise : ne resynthétise pas un segment déjà fait
+                    started = time.monotonic()
+                    self._engine.synthesize_to_wav(chunk, job["voice"], job["speed"], wav_path)
+                    self._record_chunk_time(runtime, time.monotonic() - started)
+                wav_paths.append(wav_path)
+
+                completed = index + 1
+                runtime.current_text = chunk[:140]
+                db.update_job(
+                    self._settings.db_path,
+                    job_id,
+                    updated_at=_now(),
+                    completed_chunks=completed,
+                    progress=max(1, int(completed / len(chunks) * 90)),
+                )
+
+            combined = concatenate_wavs(wav_paths, silence_ms=self._settings.inter_chunk_silence_ms)
+            db.update_job(self._settings.db_path, job_id, updated_at=_now(), progress=95)
+
+            filename = f"{job_id}.{job['output_format']}"
+            duration = export_audio(
+                combined, self._settings.audio_dir / filename, bitrate=self._settings.mp3_bitrate
+            )
+
+            db.add_generation(
+                self._settings.db_path,
+                {
+                    "id": job_id,
+                    "created_at": _now(),
+                    "title": job["title"],
+                    "filename": filename,
+                    "voice": job["voice"],
+                    "speed": job["speed"],
+                    "characters": job["characters"],
+                    "duration_seconds": round(duration, 2),
+                    "source": job["source"],
+                },
+            )
+            db.update_job(
+                self._settings.db_path, job_id, updated_at=_now(), status="done", progress=100
+            )
+            self._cleanup(job_id)
+        except Exception as exc:
+            db.update_job(
+                self._settings.db_path,
+                job_id,
+                updated_at=_now(),
+                status="error",
+                progress=100,
+                error=str(exc),
+            )
+            self._cleanup(job_id)
+
+    # ------------------------------------------------------------------ utilitaires
+    @staticmethod
+    def _record_chunk_time(runtime: JobRuntime, elapsed: float) -> None:
+        if runtime.seconds_per_chunk == 0.0:
+            runtime.seconds_per_chunk = elapsed
+        else:
+            runtime.seconds_per_chunk = (
+                1 - _ETA_SMOOTHING
+            ) * runtime.seconds_per_chunk + _ETA_SMOOTHING * elapsed
+
+    def _text_path(self, job_id: str) -> Path:
+        return self._settings.jobs_dir / f"{job_id}.txt"
+
+    def _cleanup(self, job_id: str) -> None:
+        """Supprime le travail intermédiaire (texte + WAV par segment)."""
+        shutil.rmtree(self._settings.jobs_dir / job_id, ignore_errors=True)
+        self._text_path(job_id).unlink(missing_ok=True)

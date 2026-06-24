@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-JobStatusValue = Literal["pending", "processing", "done", "error"]
+JobStatusValue = Literal["pending", "processing", "done", "error", "cancelled"]
 
 
 class VoiceOut(BaseModel):
@@ -32,6 +32,10 @@ class JobStatusOut(BaseModel):
     job_id: str
     status: JobStatusValue
     progress: int
+    chunks_done: int = 0
+    chunks_total: int = 0
+    eta_seconds: int | None = None
+    current_text: str | None = None
     error: str | None = None
     result: GenerationResult | None = None
 

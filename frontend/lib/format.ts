@@ -6,6 +6,15 @@ export function formatDuration(totalSeconds: number): string {
   return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
+export function formatEta(seconds: number): string {
+  const total = Math.max(0, Math.round(seconds));
+  if (total < 60) return `~${total} s`;
+  const minutes = Math.round(total / 60);
+  if (minutes < 60) return `~${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  return `~${hours} h ${String(minutes % 60).padStart(2, "0")}`;
+}
+
 export function formatDate(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;

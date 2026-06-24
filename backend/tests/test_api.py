@@ -1,10 +1,11 @@
 """Tests de l'API de bout en bout, avec moteur TTS factice (aucun modèle requis).
 
-Note : avec TestClient, les BackgroundTasks s'exécutent avant le retour de la
-requête — le job est donc terminé dès que POST /api/generate répond.
+La génération tourne désormais dans un thread worker : les tests interrogent
+/api/status jusqu'à l'état terminal au lieu de supposer une exécution synchrone.
 """
 
 import io
+import time
 
 from fastapi.testclient import TestClient
 
@@ -17,6 +18,17 @@ def _generate(client: TestClient, **overrides: object) -> dict:
     files = data.pop("files", None)
     response = client.post("/api/generate", data=data, files=files)
     return {"response": response, "json": response.json() if response.content else {}}
+
+
+def _wait_terminal(client: TestClient, job_id: str, timeout: float = 15.0) -> dict:
+    deadline = time.monotonic() + timeout
+    status: dict = {}
+    while time.monotonic() < deadline:
+        status = client.get(f"/api/status/{job_id}").json()
+        if status["status"] in ("done", "error", "cancelled"):
+            return status
+        time.sleep(0.05)
+    raise AssertionError(f"Job {job_id} non terminé à temps : {status}")
 
 
 def test_health(client: TestClient) -> None:
@@ -43,10 +55,12 @@ def test_generate_from_text_full_flow(client: TestClient) -> None:
     assert result["response"].status_code == 202
     job_id = result["json"]["job_id"]
 
-    status = client.get(f"/api/status/{job_id}").json()
+    status = _wait_terminal(client, job_id)
     assert status["status"] == "done"
     assert status["progress"] == 100
     assert status["error"] is None
+    assert status["chunks_total"] >= 1
+    assert status["chunks_done"] == status["chunks_total"]
     assert status["result"]["characters"] == len(VALID_TEXT.strip())
     assert status["result"]["duration_seconds"] > 0
 
@@ -61,7 +75,7 @@ def test_generate_from_txt_file(client: TestClient) -> None:
     result = _generate(client, text="", files=files)
     assert result["response"].status_code == 202
 
-    status = client.get(f"/api/status/{result['json']['job_id']}").json()
+    status = _wait_terminal(client, result["json"]["job_id"])
     assert status["status"] == "done"
     assert status["result"]["audio_url"].startswith("/api/audio/")
 
@@ -114,6 +128,16 @@ def test_status_unknown_job_returns_404(client: TestClient) -> None:
     assert client.get("/api/status/inconnu").status_code == 404
 
 
+def test_cancel_unknown_job_returns_409(client: TestClient) -> None:
+    assert client.post("/api/jobs/inconnu/cancel").status_code == 409
+
+
+def test_cancel_finished_job_returns_409(client: TestClient) -> None:
+    job_id = _generate(client)["json"]["job_id"]
+    _wait_terminal(client, job_id)
+    assert client.post(f"/api/jobs/{job_id}/cancel").status_code == 409
+
+
 def test_audio_rejects_path_traversal(client: TestClient) -> None:
     assert client.get("/api/audio/..%2Fsecret.txt").status_code in (400, 404)
     assert client.get("/api/audio/.hidden").status_code == 400
@@ -121,7 +145,7 @@ def test_audio_rejects_path_traversal(client: TestClient) -> None:
 
 def test_history_lifecycle(client: TestClient) -> None:
     job_id = _generate(client)["json"]["job_id"]
-    assert client.get(f"/api/status/{job_id}").json()["status"] == "done"
+    assert _wait_terminal(client, job_id)["status"] == "done"
 
     items = client.get("/api/history").json()
     assert len(items) == 1

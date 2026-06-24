@@ -5,7 +5,6 @@ from typing import Annotated
 
 from fastapi import (
     APIRouter,
-    BackgroundTasks,
     File,
     Form,
     HTTPException,
@@ -18,7 +17,7 @@ from app import __version__, db
 from app.config import Settings
 from app.core.extraction import SUPPORTED_EXTENSIONS, ExtractionError, extract_text
 from app.core.tts.base import TTSEngine
-from app.jobs import JobStore, run_generation
+from app.jobs import JobManager
 from app.schemas import HealthOut, HistoryItem, JobCreated, JobStatusOut, VoiceOut
 
 router = APIRouter(prefix="/api")
@@ -36,7 +35,7 @@ def _engine(request: Request) -> TTSEngine:
     return request.app.state.engine
 
 
-def _jobs(request: Request) -> JobStore:
+def _jobs(request: Request) -> JobManager:
     return request.app.state.jobs
 
 
@@ -65,7 +64,6 @@ def list_voices(request: Request) -> list[VoiceOut]:
 @router.post("/generate", response_model=JobCreated, status_code=202)
 async def generate(
     request: Request,
-    background_tasks: BackgroundTasks,
     voice: Annotated[str, Form()],
     text: Annotated[str | None, Form()] = None,
     file: Annotated[UploadFile | None, File()] = None,
@@ -119,10 +117,10 @@ async def generate(
             ),
         )
 
-    store = _jobs(request)
-    job = store.create(text=content, voice=voice, speed=speed, title=title, source=source)
-    background_tasks.add_task(run_generation, job.id, store=store, engine=engine, settings=settings)
-    return JobCreated(job_id=job.id, status_url=f"/api/status/{job.id}")
+    job_id = _jobs(request).enqueue(
+        text=content, voice=voice, speed=speed, title=title, source=source
+    )
+    return JobCreated(job_id=job_id, status_url=f"/api/status/{job_id}")
 
 
 async def _read_upload(file: UploadFile, settings: Settings) -> tuple[str, str, str]:
@@ -152,16 +150,17 @@ async def _read_upload(file: UploadFile, settings: Settings) -> tuple[str, str, 
 
 @router.get("/status/{job_id}", response_model=JobStatusOut)
 def job_status(job_id: str, request: Request) -> JobStatusOut:
-    job = _jobs(request).get(job_id)
-    if job is None:
+    status = _jobs(request).status(job_id)
+    if status is None:
         raise HTTPException(status_code=404, detail="Tâche inconnue.")
-    return JobStatusOut(
-        job_id=job.id,
-        status=job.status,
-        progress=job.progress,
-        error=job.error,
-        result=job.result,
-    )
+    return status
+
+
+@router.post("/jobs/{job_id}/cancel", status_code=202)
+def cancel_job(job_id: str, request: Request) -> dict[str, str]:
+    if not _jobs(request).cancel(job_id):
+        raise HTTPException(status_code=409, detail="Tâche inconnue ou déjà terminée.")
+    return {"status": "cancelling"}
 
 
 @router.get("/audio/{filename}")

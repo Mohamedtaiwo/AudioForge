@@ -7,8 +7,9 @@ import { HistoryPanel } from "@/components/HistoryPanel";
 import { PlayerCard, type Track } from "@/components/PlayerCard";
 import { SpeedSlider } from "@/components/SpeedSlider";
 import { VoiceSelect } from "@/components/VoiceSelect";
-import { SpinnerIcon } from "@/components/icons";
+import { CloseIcon, SpinnerIcon } from "@/components/icons";
 import {
+  cancelGeneration,
   deleteHistoryItem,
   fetchHealth,
   fetchHistory,
@@ -19,7 +20,7 @@ import {
   type HistoryItem,
   type Voice,
 } from "@/lib/api";
-import { formatNumber } from "@/lib/format";
+import { formatEta, formatNumber } from "@/lib/format";
 
 const DEFAULT_MAX_TEXT_CHARS = 500_000;
 const DEFAULT_MAX_UPLOAD_MB = 20;
@@ -42,10 +43,14 @@ export default function Page() {
 
   const [phase, setPhase] = useState<Phase>("idle");
   const [progress, setProgress] = useState(0);
+  const [chunks, setChunks] = useState<{ done: number; total: number }>({ done: 0, total: 0 });
+  const [eta, setEta] = useState<number | null>(null);
+  const [currentText, setCurrentText] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [track, setTrack] = useState<Track | null>(null);
 
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const jobIdRef = useRef<string | null>(null);
 
   const refreshHistory = useCallback(() => {
     fetchHistory()
@@ -78,10 +83,17 @@ export default function Page() {
     }
   };
 
+  const resetProgress = () => {
+    setProgress(0);
+    setChunks({ done: 0, total: 0 });
+    setEta(null);
+    setCurrentText(null);
+  };
+
   const generate = async () => {
     setError("");
     setPhase("generating");
-    setProgress(0);
+    resetProgress();
 
     const form = new FormData();
     form.set("voice", voice);
@@ -97,14 +109,19 @@ export default function Page() {
       setPhase("idle");
       return;
     }
+    jobIdRef.current = jobId;
 
     pollRef.current = setInterval(() => {
       fetchStatus(jobId)
         .then((status) => {
           setProgress(status.progress);
+          setChunks({ done: status.chunks_done, total: status.chunks_total });
+          setEta(status.eta_seconds);
+          setCurrentText(status.current_text);
           if (status.status === "done" && status.result) {
             stopPolling();
             setPhase("idle");
+            jobIdRef.current = null;
             setTrack({
               audioUrl: status.result.audio_url,
               filename: status.result.filename,
@@ -114,10 +131,13 @@ export default function Page() {
               characters: status.result.characters,
             });
             refreshHistory();
-          } else if (status.status === "error") {
+          } else if (status.status === "error" || status.status === "cancelled") {
             stopPolling();
             setPhase("idle");
-            setError(status.error ?? "La génération a échoué.");
+            jobIdRef.current = null;
+            if (status.status === "error") {
+              setError(status.error ?? "La génération a échoué.");
+            }
           }
         })
         .catch((exception: unknown) => {
@@ -126,6 +146,14 @@ export default function Page() {
           setError(exception instanceof Error ? exception.message : "Erreur inattendue.");
         });
     }, POLL_INTERVAL_MS);
+  };
+
+  const cancel = () => {
+    const jobId = jobIdRef.current;
+    if (!jobId) return;
+    cancelGeneration(jobId).catch(() => {
+      /* le polling reflétera l'état réel */
+    });
   };
 
   const playHistoryItem = (item: HistoryItem) => {
@@ -229,14 +257,33 @@ export default function Page() {
           </button>
 
           {generating && (
-            <div className="animate-rise">
+            <div className="animate-rise space-y-2">
               <div className="h-2 overflow-hidden rounded-full bg-coal-800">
                 <div
                   className="h-full rounded-full bg-gradient-to-r from-ember-600 via-ember-300 to-ember-600 bg-[length:200%_100%] animate-shimmer transition-[width] duration-500"
                   style={{ width: `${Math.max(progress, 2)}%` }}
                 />
               </div>
-              <p className="mt-1.5 text-right font-mono text-[11px] text-stone-500">{progress}%</p>
+              <div className="flex items-center justify-between gap-3 font-mono text-[11px] text-stone-500">
+                <span>
+                  {chunks.total > 0
+                    ? `segment ${formatNumber(chunks.done)}/${formatNumber(chunks.total)}`
+                    : "préparation…"}
+                  {eta !== null && chunks.done < chunks.total ? ` · ${formatEta(eta)} restantes` : ""}
+                </span>
+                <button
+                  type="button"
+                  onClick={cancel}
+                  className="flex items-center gap-1 rounded-md border border-coal-700 px-2 py-1 text-stone-400 transition hover:border-red-700 hover:text-red-300"
+                >
+                  <CloseIcon className="h-3 w-3" /> Annuler
+                </button>
+              </div>
+              {currentText && (
+                <p className="truncate rounded-lg border border-coal-800 bg-coal-900/60 px-3 py-1.5 text-[11px] italic text-stone-500">
+                  « {currentText} »
+                </p>
+              )}
             </div>
           )}
 

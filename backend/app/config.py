@@ -45,6 +45,16 @@ class Settings(BaseSettings):
         return self.storage_dir / "audio"
 
     @property
+    def jobs_dir(self) -> Path:
+        """Travail en cours : texte source + WAV par segment (conservés pour la reprise)."""
+        return self.storage_dir / "jobs"
+
+    @property
+    def previews_dir(self) -> Path:
+        """Échantillons de voix mis en cache."""
+        return self.storage_dir / "previews"
+
+    @property
     def db_path(self) -> Path:
         return self.database_path or self.storage_dir / "audioforge.db"
 
@@ -60,6 +70,8 @@ class Settings(BaseSettings):
         """Crée les dossiers de travail s'ils n'existent pas."""
         self.audio_dir.mkdir(parents=True, exist_ok=True)
         self.voices_dir.mkdir(parents=True, exist_ok=True)
+        self.jobs_dir.mkdir(parents=True, exist_ok=True)
+        self.previews_dir.mkdir(parents=True, exist_ok=True)
 
 
 @lru_cache
