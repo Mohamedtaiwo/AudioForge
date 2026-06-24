@@ -38,3 +38,8 @@ storage/
 .claude/
 .DS_Store
 Thumbs.db
+
+# Fichiers temporaires de travail
+_commitmsg.txt
+_smoke_*.py
+_probe.py
