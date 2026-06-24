@@ -27,6 +27,9 @@ AudioForge est une application web auto-hébergée qui s'appuie sur [Piper](http
 - 💪 **Robuste sur les longs documents** : jobs persistés en SQLite, **reprise automatique** après
   redémarrage/crash (le travail déjà synthétisé n'est jamais reperdu), et **annulation** en un clic
 - 🎧 **Lecteur audio intégré** + **téléchargement MP3**
+- ▶️ **Écoute progressive** : écoutez le début pendant que la suite se génère
+- 🔔 **Notification de fin** (onglet en arrière-plan) et **raccourcis clavier**
+  (Ctrl/Cmd+Entrée pour générer, Espace pour lecture/pause)
 - 🕘 **Historique des générations** (SQLite) : ré-écoute, re-téléchargement, suppression
 - 🔌 **Interface `TTSEngine` abstraite** : Piper aujourd'hui, Kokoro/XTTS branchables demain
 - 🛡️ **Validation robuste** : formats, taille max, longueur de texte, messages d'erreur clairs (en français)
@@ -153,6 +156,7 @@ Documentation interactive : **http://localhost:8000/docs** (Swagger généré pa
 | `POST` | `/api/generate` | Lance une génération (multipart : `text` **ou** `file`, `voice`, `speed`) → `202 {job_id}` |
 | `GET` | `/api/status/{job_id}` | Statut, progression, segment X/Y, ETA, texte en cours, résultat |
 | `POST` | `/api/jobs/{job_id}/cancel` | Annule une génération en cours |
+| `GET` | `/api/jobs/{job_id}/partial` | Écoute progressive : segments déjà synthétisés (WAV) |
 | `GET` | `/api/audio/{filename}` | Fichier audio (`?download=true` pour forcer le téléchargement) |
 | `GET` | `/api/history` | Historique des générations |
 | `DELETE` | `/api/history/{id}` | Supprime une génération (fichier inclus) |
@@ -214,6 +218,7 @@ La CI GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) rejo
 - [x] Historique SQLite (ré-écoute, re-téléchargement, suppression)
 - [x] Normalisation du texte pour l'oral + nettoyage PDF + tags ID3
 - [x] Aperçu de voix + téléchargement des voix depuis l'UI
+- [x] Écoute progressive + notification de fin + raccourcis clavier
 - [ ] Moteurs supplémentaires via `TTSEngine` (Kokoro, XTTS)
 - [ ] Export par chapitres (un MP3 par section de document)
 - [ ] File d'attente persistante (reprise après redémarrage)

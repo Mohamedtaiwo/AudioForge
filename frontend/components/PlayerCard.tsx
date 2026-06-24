@@ -38,6 +38,23 @@ export function PlayerCard({ track }: { track: Track }) {
     else audio.pause();
   };
 
+  // Barre d'espace = lecture/pause, sauf si l'on est en train de saisir du texte.
+  useEffect(() => {
+    const onKeydown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) {
+        return;
+      }
+      if (event.code === "Space") {
+        event.preventDefault();
+        togglePlay();
+      }
+    };
+    window.addEventListener("keydown", onKeydown);
+    return () => window.removeEventListener("keydown", onKeydown);
+  }, []);
+
   return (
     <section className="animate-rise rounded-2xl border border-ember-700/40 bg-gradient-to-b from-coal-850 to-coal-900 p-5 shadow-ember">
       <div className="mb-4 flex items-start justify-between gap-3">

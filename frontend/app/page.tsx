@@ -9,7 +9,7 @@ import { PlayerCard, type Track } from "@/components/PlayerCard";
 import { SpeedSlider } from "@/components/SpeedSlider";
 import { VoicePreviewButton } from "@/components/VoicePreviewButton";
 import { VoiceSelect } from "@/components/VoiceSelect";
-import { CloseIcon, SpinnerIcon } from "@/components/icons";
+import { CloseIcon, PlayIcon, SpinnerIcon } from "@/components/icons";
 import {
   cancelGeneration,
   deleteHistoryItem,
@@ -17,6 +17,7 @@ import {
   fetchHistory,
   fetchStatus,
   fetchVoices,
+  jobPartialUrl,
   startGeneration,
   type Health,
   type HistoryItem,
@@ -53,6 +54,8 @@ export default function Page() {
 
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const jobIdRef = useRef<string | null>(null);
+  const partialAudioRef = useRef<HTMLAudioElement | null>(null);
+  const generateRef = useRef<() => void>(() => {});
 
   const refreshHistory = useCallback(() => {
     fetchHistory()
@@ -82,6 +85,21 @@ export default function Page() {
     };
   }, [loadVoices, refreshHistory]);
 
+  // Raccourci clavier : Ctrl/Cmd + Entrée pour lancer la génération.
+  useEffect(() => {
+    const onKeydown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+        event.preventDefault();
+        generateRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKeydown);
+    return () => {
+      window.removeEventListener("keydown", onKeydown);
+      partialAudioRef.current?.pause();
+    };
+  }, []);
+
   const stopPolling = () => {
     if (pollRef.current) {
       clearInterval(pollRef.current);
@@ -96,10 +114,30 @@ export default function Page() {
     setCurrentText(null);
   };
 
+  const notifyDone = (title: string) => {
+    if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+    if (!document.hidden) return; // l'utilisateur regarde déjà la page
+    new Notification("AudioForge — audio prêt", { body: title });
+  };
+
+  const playPartial = () => {
+    const jobId = jobIdRef.current;
+    if (!jobId) return;
+    if (!partialAudioRef.current) partialAudioRef.current = new Audio();
+    const audio = partialAudioRef.current;
+    audio.src = jobPartialUrl(jobId, Date.now());
+    audio.play().catch(() => {
+      /* aucun segment prêt : le bouton n'apparaît qu'après le 1er, on ignore */
+    });
+  };
+
   const generate = async () => {
     setError("");
     setPhase("generating");
     resetProgress();
+    if (typeof Notification !== "undefined" && Notification.permission === "default") {
+      void Notification.requestPermission();
+    }
 
     const form = new FormData();
     form.set("voice", voice);
@@ -128,14 +166,16 @@ export default function Page() {
             stopPolling();
             setPhase("idle");
             jobIdRef.current = null;
+            const finishedTitle =
+              tab === "file" && file ? file.name : text.trim().slice(0, 60) || "Génération";
             setTrack({
               audioUrl: status.result.audio_url,
               filename: status.result.filename,
-              title:
-                tab === "file" && file ? file.name : text.trim().slice(0, 60) || "Génération",
+              title: finishedTitle,
               voice: status.result.voice,
               characters: status.result.characters,
             });
+            notifyDone(finishedTitle);
             refreshHistory();
           } else if (status.status === "error" || status.status === "cancelled") {
             stopPolling();
@@ -188,6 +228,11 @@ export default function Page() {
   const canGenerate = hasInput && voice !== "" && !generating;
   const maxTextChars = health?.max_text_chars ?? DEFAULT_MAX_TEXT_CHARS;
   const maxUploadMb = health?.max_upload_mb ?? DEFAULT_MAX_UPLOAD_MB;
+
+  // Cible du raccourci Ctrl/Cmd+Entrée (référence à jour, sans réabonner l'écouteur).
+  generateRef.current = () => {
+    if (canGenerate) void generate();
+  };
 
   return (
     <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:py-12">
@@ -301,6 +346,16 @@ export default function Page() {
                 <p className="truncate rounded-lg border border-coal-800 bg-coal-900/60 px-3 py-1.5 text-[11px] italic text-stone-500">
                   « {currentText} »
                 </p>
+              )}
+              {chunks.done >= 1 && (
+                <button
+                  type="button"
+                  onClick={playPartial}
+                  className="flex items-center gap-1.5 text-[11px] text-ember-400 transition hover:text-ember-300"
+                >
+                  <PlayIcon className="h-3 w-3" /> Écouter le début ({formatNumber(chunks.done)} segment
+                  {chunks.done > 1 ? "s" : ""} prêt{chunks.done > 1 ? "s" : ""})
+                </button>
               )}
             </div>
           )}

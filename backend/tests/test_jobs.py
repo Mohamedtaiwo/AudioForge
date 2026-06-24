@@ -168,3 +168,30 @@ def test_cancel_during_processing(settings: Settings) -> None:
 def test_status_unknown_job_returns_none(settings: Settings) -> None:
     manager = JobManager(settings, FakeEngine())
     assert manager.status("nope") is None
+
+
+def test_build_partial_concatenates_ready_segments(settings: Settings) -> None:
+    job_id = "partialjob"
+    _seed_processing_job(settings, job_id, MULTI_CHUNK_TEXT)
+    chunks = split_text(MULTI_CHUNK_TEXT, settings.chunk_char_limit)
+    engine = FakeEngine()
+    for index in range(2):
+        engine.synthesize_to_wav(
+            chunks[index], "fake-fr", 1.0, settings.jobs_dir / job_id / f"{index:05d}.wav"
+        )
+    # Deux segments comptés terminés en base.
+    db.update_job(
+        settings.db_path, job_id, updated_at="2026-06-24T00:00:00+00:00", completed_chunks=2
+    )
+
+    manager = JobManager(settings, engine)
+    partial = manager.build_partial(job_id)
+    assert partial is not None and partial.exists()
+
+
+def test_build_partial_none_when_no_segments(settings: Settings) -> None:
+    job_id = "emptyjob"
+    _seed_processing_job(settings, job_id, MULTI_CHUNK_TEXT)
+    manager = JobManager(settings, FakeEngine())
+    assert manager.build_partial(job_id) is None
+    assert manager.build_partial("inconnu") is None

@@ -239,6 +239,15 @@ def cancel_job(job_id: str, request: Request) -> dict[str, str]:
     return {"status": "cancelling"}
 
 
+@router.get("/jobs/{job_id}/partial")
+def job_partial(job_id: str, request: Request) -> FileResponse:
+    """Écoute progressive : concaténation des segments déjà synthétisés (WAV)."""
+    partial = _jobs(request).build_partial(job_id)
+    if partial is None:
+        raise HTTPException(status_code=404, detail="Aucun segment encore disponible.")
+    return FileResponse(partial, media_type="audio/wav")
+
+
 @router.get("/audio/{filename}")
 def get_audio(filename: str, request: Request, download: bool = False) -> FileResponse:
     if not _SAFE_FILENAME.fullmatch(filename):

@@ -117,6 +117,25 @@ class JobManager:
             self._cleanup(job_id)
         return True
 
+    def build_partial(self, job_id: str) -> Path | None:
+        """Concatène les segments déjà synthétisés en un WAV (écoute progressive).
+
+        N'inclut que les segments comptés terminés en base (jamais un fichier en
+        cours d'écriture). Retourne None si aucun segment n'est encore prêt.
+        """
+        job = db.get_job(self._settings.db_path, job_id)
+        if job is None:
+            return None
+        job_dir = self._settings.jobs_dir / job_id
+        ready = [job_dir / f"{index:05d}.wav" for index in range(job["completed_chunks"])]
+        ready = [path for path in ready if path.exists()]
+        if not ready:
+            return None
+        combined = concatenate_wavs(ready, silence_ms=self._settings.inter_chunk_silence_ms)
+        partial_path = self._settings.jobs_dir / f"{job_id}_partial.wav"
+        export_audio(combined, partial_path)
+        return partial_path
+
     def status(self, job_id: str) -> JobStatusOut | None:
         job = db.get_job(self._settings.db_path, job_id)
         if job is None:
@@ -301,6 +320,7 @@ class JobManager:
         return self._settings.jobs_dir / f"{job_id}.txt"
 
     def _cleanup(self, job_id: str) -> None:
-        """Supprime le travail intermédiaire (texte + WAV par segment)."""
+        """Supprime le travail intermédiaire (texte + WAV par segment + aperçu partiel)."""
         shutil.rmtree(self._settings.jobs_dir / job_id, ignore_errors=True)
         self._text_path(job_id).unlink(missing_ok=True)
+        (self._settings.jobs_dir / f"{job_id}_partial.wav").unlink(missing_ok=True)

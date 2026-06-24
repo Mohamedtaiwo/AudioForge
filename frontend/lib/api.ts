@@ -121,3 +121,6 @@ export const startGeneration = (form: FormData): Promise<{ job_id: string }> =>
 
 export const cancelGeneration = (jobId: string): Promise<{ status: string }> =>
   request(`/api/jobs/${jobId}/cancel`, { method: "POST" });
+
+export const jobPartialUrl = (jobId: string, cacheBust: number): string =>
+  apiUrl(`/api/jobs/${jobId}/partial?t=${cacheBust}`);
