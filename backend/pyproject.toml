@@ -17,6 +17,8 @@ dependencies = [
     "python-docx>=1.1",
     "pydub>=0.25",
     "piper-tts>=1.2",
+    "num2words>=0.5.13",
+    "mutagen>=1.47",
     "audioop-lts>=0.2; python_version >= '3.13'",
 ]
 

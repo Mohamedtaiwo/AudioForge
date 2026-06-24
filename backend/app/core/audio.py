@@ -59,3 +59,31 @@ def export_audio(segment: AudioSegment, output_path: Path, *, bitrate: str = "12
             "(ou définissez OUTPUT_FORMAT=wav)."
         ) from exc
     return len(segment) / 1000.0
+
+
+def write_mp3_metadata(
+    path: Path,
+    *,
+    title: str,
+    artist: str = "AudioForge",
+    album: str = "AudioForge",
+    date: str | None = None,
+) -> None:
+    """Écrit des tags ID3 sur un MP3 (best-effort : ignoré si mutagen absent)."""
+    try:
+        from mutagen.easyid3 import EasyID3
+        from mutagen.id3 import ID3NoHeaderError
+    except ImportError:
+        return
+
+    try:
+        tags = EasyID3(str(path))
+    except ID3NoHeaderError:
+        tags = EasyID3()
+    tags["title"] = title
+    tags["artist"] = artist
+    tags["album"] = album
+    tags["genre"] = "Speech"
+    if date:
+        tags["date"] = date
+    tags.save(str(path))

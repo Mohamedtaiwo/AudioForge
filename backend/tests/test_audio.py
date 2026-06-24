@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from pydub import AudioSegment
 
-from app.core.audio import concatenate_wavs, configure_ffmpeg, export_audio
+from app.core.audio import concatenate_wavs, configure_ffmpeg, export_audio, write_mp3_metadata
 from app.core.tts.base import VoiceNotFoundError
 from app.core.tts.fake import FakeEngine
 
@@ -62,3 +62,22 @@ def test_export_wav_reports_duration(tmp_path: Path) -> None:
     duration = export_audio(combined, output)
     assert output.is_file()
     assert duration == pytest.approx(len(combined) / 1000.0)
+
+
+def test_mp3_metadata_tags(tmp_path: Path) -> None:
+    from pydub import AudioSegment
+
+    mp3_path = tmp_path / "tagged.mp3"
+    try:
+        AudioSegment.silent(duration=300).export(str(mp3_path), format="mp3")
+    except Exception:
+        pytest.skip("ffmpeg indisponible : export MP3 impossible")
+
+    write_mp3_metadata(mp3_path, title="Mon Titre", date="2026-06-11")
+
+    from mutagen.easyid3 import EasyID3
+
+    tags = EasyID3(str(mp3_path))
+    assert tags["title"][0] == "Mon Titre"
+    assert tags["artist"][0] == "AudioForge"
+    assert tags["date"][0] == "2026-06-11"

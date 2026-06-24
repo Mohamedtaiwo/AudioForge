@@ -4,7 +4,13 @@ import io
 
 import pytest
 
-from app.core.extraction import ExtractionError, extract_text
+from app.core.extraction import (
+    ExtractionError,
+    _dehyphenate,
+    _is_page_number,
+    _strip_repeated_lines,
+    extract_text,
+)
 
 
 def _make_pdf(text: str) -> bytes:
@@ -22,6 +28,19 @@ def _make_docx(paragraphs: list[str]) -> bytes:
     document = Document()
     for paragraph in paragraphs:
         document.add_paragraph(paragraph)
+    buffer = io.BytesIO()
+    document.save(buffer)
+    return buffer.getvalue()
+
+
+def _make_docx_with_table(rows: list[list[str]]) -> bytes:
+    from docx import Document
+
+    document = Document()
+    table = document.add_table(rows=len(rows), cols=len(rows[0]))
+    for i, row in enumerate(rows):
+        for j, value in enumerate(row):
+            table.cell(i, j).text = value
     buffer = io.BytesIO()
     document.save(buffer)
     return buffer.getvalue()
@@ -61,3 +80,35 @@ def test_unsupported_extension_raises() -> None:
 def test_whitespace_is_cleaned() -> None:
     data = b"ligne 1\r\n\r\n\r\n\r\nligne   2\t\tfin"
     assert extract_text(data, "brut.txt") == "ligne 1\n\nligne 2 fin"
+
+
+def test_docx_table_cells_are_separated() -> None:
+    data = _make_docx_with_table([["Nom", "Âge"], ["Alice", "30"]])
+    text = extract_text(data, "tableau.docx")
+    assert "Nom ; Âge" in text
+    assert "Alice ; 30" in text
+
+
+def test_dehyphenate_rejoins_split_words() -> None:
+    assert _dehyphenate("ges-\ntion") == "gestion"
+    assert _dehyphenate("bonjour\nmonde") == "bonjour\nmonde"  # pas de césure
+    assert _dehyphenate("2024-\n2025") == "2024-\n2025"  # chiffres non recollés
+
+
+def test_is_page_number() -> None:
+    assert _is_page_number("12")
+    assert _is_page_number("Page 7")
+    assert _is_page_number("3 / 10")
+    assert not _is_page_number("Chapitre 3")
+
+
+def test_strip_repeated_headers_and_page_numbers() -> None:
+    pages = [
+        "Mon Livre\nContenu de la page un.\n12",
+        "Mon Livre\nContenu de la page deux.\n13",
+        "Mon Livre\nContenu de la page trois.\n14",
+    ]
+    joined = "\n".join(_strip_repeated_lines(pages))
+    assert "Mon Livre" not in joined  # en-tête répété supprimé
+    assert "12" not in joined and "13" not in joined  # numéros de page supprimés
+    assert "Contenu de la page deux." in joined  # contenu réel conservé

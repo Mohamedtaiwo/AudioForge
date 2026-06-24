@@ -16,9 +16,10 @@ from pathlib import Path
 
 from app import db
 from app.config import Settings
-from app.core.audio import concatenate_wavs, export_audio
+from app.core.audio import concatenate_wavs, export_audio, write_mp3_metadata
 from app.core.chunking import split_text
-from app.core.tts.base import TTSEngine
+from app.core.normalize import normalize_text
+from app.core.tts.base import TTSEngine, TTSError
 from app.schemas import GenerationResult, JobStatusOut
 
 # Lissage exponentiel du temps par segment (poids du nouvel échantillon).
@@ -199,9 +200,10 @@ class JobManager:
         job_dir = self._settings.jobs_dir / job_id
         job_dir.mkdir(parents=True, exist_ok=True)
         try:
-            chunks = split_text(
-                text_path.read_text(encoding="utf-8"), self._settings.chunk_char_limit
+            normalized = normalize_text(
+                text_path.read_text(encoding="utf-8"), self._voice_language(job["voice"])
             )
+            chunks = split_text(normalized, self._settings.chunk_char_limit)
             if not chunks:
                 raise ValueError("Le texte est vide après nettoyage.")
 
@@ -244,9 +246,10 @@ class JobManager:
             db.update_job(self._settings.db_path, job_id, updated_at=_now(), progress=95)
 
             filename = f"{job_id}.{job['output_format']}"
-            duration = export_audio(
-                combined, self._settings.audio_dir / filename, bitrate=self._settings.mp3_bitrate
-            )
+            audio_path = self._settings.audio_dir / filename
+            duration = export_audio(combined, audio_path, bitrate=self._settings.mp3_bitrate)
+            if job["output_format"] == "mp3":
+                write_mp3_metadata(audio_path, title=job["title"], date=_now()[:10])
 
             db.add_generation(
                 self._settings.db_path,
@@ -286,6 +289,13 @@ class JobManager:
             runtime.seconds_per_chunk = (
                 1 - _ETA_SMOOTHING
             ) * runtime.seconds_per_chunk + _ETA_SMOOTHING * elapsed
+
+    def _voice_language(self, voice_id: str) -> str:
+        """Langue de la voix (« fr_FR ») pour piloter la normalisation. Vide si inconnue."""
+        try:
+            return self._engine.get_voice(voice_id).language
+        except TTSError:
+            return ""
 
     def _text_path(self, job_id: str) -> Path:
         return self._settings.jobs_dir / f"{job_id}.txt"

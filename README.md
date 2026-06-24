@@ -18,6 +18,9 @@ AudioForge est une application web auto-hébergée qui s'appuie sur [Piper](http
 - 📝 **Coller du texte** ou **glisser-déposer un fichier** (PDF, TXT, DOCX)
 - 🗣️ **Choix de la voix** (multilingue, dont le français — `fr_FR-siwis-medium`) et de la **vitesse** (0.5× à 2×)
 - ✂️ **Découpage automatique** des textes longs en segments, puis **concaténation propre** des audios
+- 🧹 **Texte préparé pour l'oral** : nombres, pourcentages, montants, acronymes et abréviations
+  convertis en mots (fr/en) ; PDF nettoyés (césures recollées, en-têtes/pieds/numéros de page retirés)
+- 🏷️ **Tags ID3** sur les MP3 (titre, artiste, date) — propre dans un lecteur ou un podcast
 - ⏳ **Traitement asynchrone** avec progression détaillée (segment X/Y + temps restant estimé)
 - 💪 **Robuste sur les longs documents** : jobs persistés en SQLite, **reprise automatique** après
   redémarrage/crash (le travail déjà synthétisé n'est jamais reperdu), et **annulation** en un clic
@@ -203,6 +206,7 @@ La CI GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) rejo
 - [x] Traitement asynchrone + progression détaillée (segment X/Y, ETA)
 - [x] Jobs persistés + reprise après redémarrage/crash + annulation
 - [x] Historique SQLite (ré-écoute, re-téléchargement, suppression)
+- [x] Normalisation du texte pour l'oral + nettoyage PDF + tags ID3
 - [ ] Téléchargement des voix depuis l'UI
 - [ ] Moteurs supplémentaires via `TTSEngine` (Kokoro, XTTS)
 - [ ] Export par chapitres (un MP3 par section de document)
