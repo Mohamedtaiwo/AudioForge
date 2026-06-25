@@ -41,6 +41,8 @@ export interface GenerationResult {
   characters: number;
   voice: string;
   speed: number;
+  kind: "single" | "book";
+  chapters: number;
 }
 
 export type JobState = "pending" | "processing" | "done" | "error" | "cancelled";
@@ -68,6 +70,8 @@ export interface HistoryItem {
   characters: number;
   duration_seconds: number;
   source: string;
+  kind: "single" | "book";
+  chapters: number;
 }
 
 export function apiUrl(path: string): string {

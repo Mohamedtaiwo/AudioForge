@@ -16,7 +16,14 @@ from pathlib import Path
 
 from app import db
 from app.config import Settings
-from app.core.audio import concatenate_wavs, export_audio, write_mp3_metadata
+from app.core.audio import (
+    build_zip,
+    concatenate_wavs,
+    export_audio,
+    file_duration_seconds,
+    write_mp3_metadata,
+)
+from app.core.chapters import split_into_chapters
 from app.core.chunking import split_text
 from app.core.normalize import normalize_text
 from app.core.tts.base import TTSEngine, TTSError
@@ -24,6 +31,10 @@ from app.schemas import GenerationResult, JobStatusOut
 
 # Lissage exponentiel du temps par segment (poids du nouvel échantillon).
 _ETA_SMOOTHING = 0.3
+
+
+class _Cancelled(Exception):
+    """Annulation demandée pendant la synthèse (remonte pour arrêter proprement)."""
 
 
 def _now() -> str:
@@ -73,11 +84,26 @@ class JobManager:
             self._worker.join(timeout=5)
 
     # ------------------------------------------------------------------ API publique
-    def enqueue(self, *, text: str, voice: str, speed: float, title: str, source: str) -> str:
-        """Crée un job persistant et le pousse dans la file. Retourne son identifiant."""
+    def enqueue(
+        self,
+        *,
+        text: str,
+        voice: str,
+        speed: float,
+        title: str,
+        source: str,
+        split_by_chapter: bool = False,
+        chapter_marker: str | None = None,
+        book_title: str | None = None,
+    ) -> str:
+        """Crée un job persistant et le pousse dans la file. Retourne son identifiant.
+
+        `split_by_chapter` produit un MP3 par chapitre + une archive ZIP.
+        """
         job_id = uuid.uuid4().hex
         (self._settings.jobs_dir / job_id).mkdir(parents=True, exist_ok=True)
         self._text_path(job_id).write_text(text, encoding="utf-8")
+        kind = "book" if split_by_chapter else "single"
         now = _now()
         db.create_job(
             self._settings.db_path,
@@ -90,12 +116,15 @@ class JobManager:
                 "characters": len(text),
                 "voice": voice,
                 "speed": speed,
-                "title": title,
+                "title": (book_title or title) if kind == "book" else title,
                 "source": source,
                 "output_format": self._settings.output_format,
                 "error": None,
                 "created_at": now,
                 "updated_at": now,
+                "kind": kind,
+                "chapter_marker": (chapter_marker or "").strip() or None,
+                "book_title": book_title or title,
             },
         )
         with self._lock:
@@ -161,6 +190,8 @@ class JobManager:
                     characters=generation["characters"],
                     voice=generation["voice"],
                     speed=generation["speed"],
+                    kind=generation["kind"],
+                    chapters=generation["chapters"],
                 )
 
         return JobStatusOut(
@@ -216,77 +247,14 @@ class JobManager:
             )
             return
 
-        job_dir = self._settings.jobs_dir / job_id
-        job_dir.mkdir(parents=True, exist_ok=True)
         try:
-            normalized = normalize_text(
-                text_path.read_text(encoding="utf-8"), self._voice_language(job["voice"])
-            )
-            chunks = split_text(normalized, self._settings.chunk_char_limit)
-            if not chunks:
-                raise ValueError("Le texte est vide après nettoyage.")
-
-            db.update_job(
-                self._settings.db_path,
-                job_id,
-                updated_at=_now(),
-                status="processing",
-                total_chunks=len(chunks),
-                progress=max(1, job["progress"]),
-            )
-
-            wav_paths: list[Path] = []
-            for index, chunk in enumerate(chunks):
-                if runtime.cancel_requested:
-                    db.update_job(
-                        self._settings.db_path, job_id, updated_at=_now(), status="cancelled"
-                    )
-                    self._cleanup(job_id)
-                    return
-
-                wav_path = job_dir / f"{index:05d}.wav"
-                if not wav_path.exists():  # reprise : ne resynthétise pas un segment déjà fait
-                    started = time.monotonic()
-                    self._engine.synthesize_to_wav(chunk, job["voice"], job["speed"], wav_path)
-                    self._record_chunk_time(runtime, time.monotonic() - started)
-                wav_paths.append(wav_path)
-
-                completed = index + 1
-                runtime.current_text = chunk[:140]
-                db.update_job(
-                    self._settings.db_path,
-                    job_id,
-                    updated_at=_now(),
-                    completed_chunks=completed,
-                    progress=max(1, int(completed / len(chunks) * 90)),
-                )
-
-            combined = concatenate_wavs(wav_paths, silence_ms=self._settings.inter_chunk_silence_ms)
-            db.update_job(self._settings.db_path, job_id, updated_at=_now(), progress=95)
-
-            filename = f"{job_id}.{job['output_format']}"
-            audio_path = self._settings.audio_dir / filename
-            duration = export_audio(combined, audio_path, bitrate=self._settings.mp3_bitrate)
-            if job["output_format"] == "mp3":
-                write_mp3_metadata(audio_path, title=job["title"], date=_now()[:10])
-
-            db.add_generation(
-                self._settings.db_path,
-                {
-                    "id": job_id,
-                    "created_at": _now(),
-                    "title": job["title"],
-                    "filename": filename,
-                    "voice": job["voice"],
-                    "speed": job["speed"],
-                    "characters": job["characters"],
-                    "duration_seconds": round(duration, 2),
-                    "source": job["source"],
-                },
-            )
-            db.update_job(
-                self._settings.db_path, job_id, updated_at=_now(), status="done", progress=100
-            )
+            raw_text = text_path.read_text(encoding="utf-8")
+            if job["kind"] == "book":
+                self._process_book(job_id, job, runtime, raw_text)
+            else:
+                self._process_single(job_id, job, runtime, raw_text)
+        except _Cancelled:
+            db.update_job(self._settings.db_path, job_id, updated_at=_now(), status="cancelled")
             self._cleanup(job_id)
         except Exception as exc:
             db.update_job(
@@ -298,6 +266,181 @@ class JobManager:
                 error=str(exc),
             )
             self._cleanup(job_id)
+
+    def _process_single(self, job_id: str, job: dict, runtime: JobRuntime, raw_text: str) -> None:
+        normalized = normalize_text(raw_text, self._voice_language(job["voice"]))
+        chunks = split_text(normalized, self._settings.chunk_char_limit)
+        if not chunks:
+            raise ValueError("Le texte est vide après nettoyage.")
+
+        db.update_job(
+            self._settings.db_path,
+            job_id,
+            updated_at=_now(),
+            status="processing",
+            total_chunks=len(chunks),
+            progress=max(1, job["progress"]),
+        )
+        wavs = self._render_chunks(
+            job_id,
+            runtime,
+            chunks,
+            job["voice"],
+            job["speed"],
+            self._settings.jobs_dir / job_id,
+            0,
+            len(chunks),
+        )
+        combined = concatenate_wavs(wavs, silence_ms=self._settings.inter_chunk_silence_ms)
+        db.update_job(self._settings.db_path, job_id, updated_at=_now(), progress=95)
+
+        filename = f"{job_id}.{job['output_format']}"
+        audio_path = self._settings.audio_dir / filename
+        duration = export_audio(combined, audio_path, bitrate=self._settings.mp3_bitrate)
+        if job["output_format"] == "mp3":
+            write_mp3_metadata(audio_path, title=job["title"], date=_now()[:10])
+
+        self._record_generation(job, filename, round(duration, 2), kind="single", chapters=0)
+        db.update_job(
+            self._settings.db_path, job_id, updated_at=_now(), status="done", progress=100
+        )
+        self._cleanup(job_id)
+
+    def _process_book(self, job_id: str, job: dict, runtime: JobRuntime, raw_text: str) -> None:
+        language = self._voice_language(job["voice"])
+        plans: list[tuple[str, list[str]]] = []
+        for index, chapter in enumerate(
+            split_into_chapters(raw_text, job.get("chapter_marker")), start=1
+        ):
+            chunks = split_text(
+                normalize_text(chapter.text, language), self._settings.chunk_char_limit
+            )
+            if chunks:
+                plans.append((chapter.title or f"Chapitre {index}", chunks))
+        if not plans:
+            raise ValueError("Le document est vide après nettoyage.")
+
+        total_chunks = sum(len(chunks) for _, chunks in plans)
+        db.update_job(
+            self._settings.db_path,
+            job_id,
+            updated_at=_now(),
+            status="processing",
+            total_chunks=total_chunks,
+            progress=max(1, job["progress"]),
+        )
+
+        extension = job["output_format"]
+        album = job.get("book_title") or job["title"]
+        job_dir = self._settings.jobs_dir / job_id
+        completed = 0
+        chapters_done: list[tuple[str, Path, float]] = []  # (titre, chemin mp3, durée)
+
+        for index, (title, chunks) in enumerate(plans, start=1):
+            runtime.current_text = title
+            chapter_path = self._settings.audio_dir / f"{job_id}-{index:02d}.{extension}"
+            if chapter_path.exists():  # reprise : chapitre déjà rendu
+                completed += len(chunks)
+                db.update_job(
+                    self._settings.db_path,
+                    job_id,
+                    updated_at=_now(),
+                    completed_chunks=completed,
+                    progress=max(1, int(completed / total_chunks * 90)),
+                )
+                chapters_done.append((title, chapter_path, file_duration_seconds(chapter_path)))
+                continue
+
+            wavs = self._render_chunks(
+                job_id,
+                runtime,
+                chunks,
+                job["voice"],
+                job["speed"],
+                job_dir / f"{index:02d}",
+                completed,
+                total_chunks,
+            )
+            combined = concatenate_wavs(wavs, silence_ms=self._settings.inter_chunk_silence_ms)
+            duration = export_audio(combined, chapter_path, bitrate=self._settings.mp3_bitrate)
+            if extension == "mp3":
+                write_mp3_metadata(
+                    chapter_path, title=title, album=album, track=index, date=_now()[:10]
+                )
+            completed += len(chunks)
+            chapters_done.append((title, chapter_path, duration))
+
+        db.update_job(self._settings.db_path, job_id, updated_at=_now(), progress=95)
+        zip_name = f"{job_id}.zip"
+        archive = [
+            (path, f"{index:02d} - {title}.{extension}")
+            for index, (title, path, _) in enumerate(chapters_done, start=1)
+        ]
+        build_zip(self._settings.audio_dir / zip_name, archive)
+
+        total_duration = round(sum(duration for _, _, duration in chapters_done), 2)
+        self._record_generation(
+            job, zip_name, total_duration, kind="book", chapters=len(chapters_done)
+        )
+        db.update_job(
+            self._settings.db_path, job_id, updated_at=_now(), status="done", progress=100
+        )
+        self._cleanup(job_id)  # supprime aussi les MP3 de chapitre (le ZIP suffit)
+
+    def _render_chunks(
+        self,
+        job_id: str,
+        runtime: JobRuntime,
+        chunks: list[str],
+        voice: str,
+        speed: float,
+        work_dir: Path,
+        completed_before: int,
+        total_chunks: int,
+    ) -> list[Path]:
+        """Synthétise une liste de segments en WAV (reprise + annulation gérées)."""
+        work_dir.mkdir(parents=True, exist_ok=True)
+        wav_paths: list[Path] = []
+        for index, chunk in enumerate(chunks):
+            if runtime.cancel_requested:
+                raise _Cancelled
+            wav_path = work_dir / f"{index:05d}.wav"
+            if not wav_path.exists():  # reprise : ne resynthétise pas un segment déjà fait
+                started = time.monotonic()
+                self._engine.synthesize_to_wav(chunk, voice, speed, wav_path)
+                self._record_chunk_time(runtime, time.monotonic() - started)
+            wav_paths.append(wav_path)
+
+            completed = completed_before + index + 1
+            runtime.current_text = chunk[:140]
+            db.update_job(
+                self._settings.db_path,
+                job_id,
+                updated_at=_now(),
+                completed_chunks=completed,
+                progress=max(1, int(completed / total_chunks * 90)),
+            )
+        return wav_paths
+
+    def _record_generation(
+        self, job: dict, filename: str, duration: float, *, kind: str, chapters: int
+    ) -> None:
+        db.add_generation(
+            self._settings.db_path,
+            {
+                "id": job["id"],
+                "created_at": _now(),
+                "title": job["title"],
+                "filename": filename,
+                "voice": job["voice"],
+                "speed": job["speed"],
+                "characters": job["characters"],
+                "duration_seconds": duration,
+                "source": job["source"],
+                "kind": kind,
+                "chapters": chapters,
+            },
+        )
 
     # ------------------------------------------------------------------ utilitaires
     @staticmethod
@@ -320,7 +463,13 @@ class JobManager:
         return self._settings.jobs_dir / f"{job_id}.txt"
 
     def _cleanup(self, job_id: str) -> None:
-        """Supprime le travail intermédiaire (texte + WAV par segment + aperçu partiel)."""
+        """Supprime le travail intermédiaire (texte, WAV, aperçu, MP3 de chapitre).
+
+        Le ZIP final (`{job_id}.zip`) n'est PAS touché — seuls les MP3 de chapitre
+        intermédiaires (`{job_id}-NN.*`) sont retirés, le ZIP les contient déjà.
+        """
         shutil.rmtree(self._settings.jobs_dir / job_id, ignore_errors=True)
         self._text_path(job_id).unlink(missing_ok=True)
         (self._settings.jobs_dir / f"{job_id}_partial.wav").unlink(missing_ok=True)
+        for chapter_file in self._settings.audio_dir.glob(f"{job_id}-*"):
+            chapter_file.unlink(missing_ok=True)

@@ -35,7 +35,7 @@ router = APIRouter(prefix="/api")
 
 SPEED_MIN, SPEED_MAX = 0.5, 2.0
 _SAFE_FILENAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
-_MEDIA_TYPES = {".mp3": "audio/mpeg", ".wav": "audio/wav"}
+_MEDIA_TYPES = {".mp3": "audio/mpeg", ".wav": "audio/wav", ".zip": "application/zip"}
 
 # Phrase d'aperçu par langue (langue de la voix ; repli français).
 _PREVIEW_SAMPLES = {
@@ -144,6 +144,9 @@ async def generate(
     text: Annotated[str | None, Form()] = None,
     file: Annotated[UploadFile | None, File()] = None,
     speed: Annotated[float, Form()] = 1.0,
+    split_by_chapter: Annotated[bool, Form()] = False,
+    chapter_marker: Annotated[str | None, Form()] = None,
+    book_title: Annotated[str | None, Form()] = None,
 ) -> JobCreated:
     """Crée une tâche de génération depuis un texte collé OU un fichier uploadé."""
     settings = _settings(request)
@@ -194,7 +197,14 @@ async def generate(
         )
 
     job_id = _jobs(request).enqueue(
-        text=content, voice=voice, speed=speed, title=title, source=source
+        text=content,
+        voice=voice,
+        speed=speed,
+        title=title,
+        source=source,
+        split_by_chapter=split_by_chapter,
+        chapter_marker=chapter_marker,
+        book_title=book_title,
     )
     return JobCreated(job_id=job_id, status_url=f"/api/status/{job_id}")
 

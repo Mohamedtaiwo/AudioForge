@@ -71,6 +71,9 @@ def _seed_processing_job(settings: Settings, job_id: str, text: str) -> None:
             "error": None,
             "created_at": now,
             "updated_at": now,
+            "kind": "single",
+            "chapter_marker": None,
+            "book_title": "Reprise",
         },
     )
 
@@ -195,3 +198,49 @@ def test_build_partial_none_when_no_segments(settings: Settings) -> None:
     manager = JobManager(settings, FakeEngine())
     assert manager.build_partial(job_id) is None
     assert manager.build_partial("inconnu") is None
+
+
+BOOK_TEXT = (
+    "Chapitre 1 : Le commencement\n"
+    + ("Une phrase du premier chapitre. " * 8)
+    + "\n\nChapitre 2 : La suite\n"
+    + ("Une phrase du second chapitre. " * 8)
+    + "\n\nChapitre 3 : La fin\n"
+    + ("Une phrase du dernier chapitre. " * 8)
+)
+
+
+def test_book_generation_produces_zip(settings: Settings) -> None:
+    import zipfile
+
+    manager = JobManager(settings, FakeEngine())
+    manager.start()
+    try:
+        job_id = manager.enqueue(
+            text=BOOK_TEXT,
+            voice="fake-fr",
+            speed=1.0,
+            title="Mon Livre",
+            source="texte",
+            split_by_chapter=True,
+            book_title="Mon Livre",
+        )
+        job = _wait_terminal(settings, job_id)
+    finally:
+        manager.stop()
+
+    assert job["status"] == "done"
+    status = manager.status(job_id)
+    assert status is not None and status.result is not None
+    assert status.result.kind == "book"
+    assert status.result.chapters == 3
+    assert status.result.filename == f"{job_id}.zip"
+
+    zip_path = settings.audio_dir / f"{job_id}.zip"
+    assert zip_path.exists()
+    with zipfile.ZipFile(zip_path) as archive:
+        names = archive.namelist()
+    assert len(names) == 3
+    assert any(name.startswith("01 - Chapitre 1") for name in names)
+    # Les MP3/WAV de chapitre intermédiaires ont été nettoyés (le ZIP suffit).
+    assert not list(settings.audio_dir.glob(f"{job_id}-*"))

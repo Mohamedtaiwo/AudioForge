@@ -44,6 +44,8 @@ class GenerationResult(BaseModel):
     characters: int
     voice: str
     speed: float
+    kind: str = "single"  # "single" ou "book"
+    chapters: int = 0
 
 
 class JobStatusOut(BaseModel):
@@ -69,6 +71,8 @@ class HistoryItem(BaseModel):
     characters: int
     duration_seconds: float
     source: str
+    kind: str = "single"
+    chapters: int = 0
 
 
 class HealthOut(BaseModel):

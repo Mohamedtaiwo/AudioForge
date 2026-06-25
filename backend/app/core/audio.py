@@ -68,6 +68,7 @@ def write_mp3_metadata(
     artist: str = "AudioForge",
     album: str = "AudioForge",
     date: str | None = None,
+    track: int | None = None,
 ) -> None:
     """Écrit des tags ID3 sur un MP3 (best-effort : ignoré si mutagen absent)."""
     try:
@@ -86,4 +87,24 @@ def write_mp3_metadata(
     tags["genre"] = "Speech"
     if date:
         tags["date"] = date
+    if track is not None:
+        tags["tracknumber"] = str(track)
     tags.save(str(path))
+
+
+def file_duration_seconds(path: Path) -> float:
+    """Durée d'un fichier audio existant, en secondes (utile à la reprise)."""
+    return len(AudioSegment.from_file(str(path))) / 1000.0
+
+
+def build_zip(zip_path: Path, files: list[tuple[Path, str]]) -> None:
+    """Crée une archive ZIP. `files` = liste de (source, nom dans l'archive).
+
+    Les MP3 sont déjà compressés : on stocke sans recompression (ZIP_STORED).
+    """
+    import zipfile
+
+    zip_path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_STORED) as archive:
+        for source, arcname in files:
+            archive.write(source, arcname)

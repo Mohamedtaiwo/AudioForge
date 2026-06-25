@@ -47,6 +47,19 @@ _SCHEMA = (
     "CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status)",
 )
 
+# Colonnes ajoutées après coup : appliquées par migration aux bases existantes.
+_ADDED_COLUMNS = {
+    "generations": {
+        "kind": "TEXT NOT NULL DEFAULT 'single'",
+        "chapters": "INTEGER NOT NULL DEFAULT 0",
+    },
+    "jobs": {
+        "kind": "TEXT NOT NULL DEFAULT 'single'",
+        "chapter_marker": "TEXT",
+        "book_title": "TEXT",
+    },
+}
+
 
 def _connect(db_path: Path) -> sqlite3.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -54,18 +67,28 @@ def _connect(db_path: Path) -> sqlite3.Connection:
     connection.row_factory = sqlite3.Row
     for statement in _SCHEMA:
         connection.execute(statement)
+    _migrate(connection)
     return connection
+
+
+def _migrate(connection: sqlite3.Connection) -> None:
+    """Ajoute les colonnes manquantes aux tables existantes (évolutions de schéma)."""
+    for table, columns in _ADDED_COLUMNS.items():
+        existing = {row["name"] for row in connection.execute(f"PRAGMA table_info({table})")}
+        for name, ddl in columns.items():
+            if name not in existing:
+                connection.execute(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
 
 
 def add_generation(db_path: Path, record: dict[str, Any]) -> None:
     with _LOCK, _connect(db_path) as connection:
         connection.execute(
             """
-            INSERT INTO generations
+            INSERT OR REPLACE INTO generations
                 (id, created_at, title, filename, voice, speed,
-                 characters, duration_seconds, source)
+                 characters, duration_seconds, source, kind, chapters)
             VALUES (:id, :created_at, :title, :filename, :voice, :speed,
-                    :characters, :duration_seconds, :source)
+                    :characters, :duration_seconds, :source, :kind, :chapters)
             """,
             record,
         )
@@ -103,10 +126,11 @@ def create_job(db_path: Path, record: dict[str, Any]) -> None:
             """
             INSERT INTO jobs
                 (id, status, progress, total_chunks, completed_chunks, characters,
-                 voice, speed, title, source, output_format, error, created_at, updated_at)
+                 voice, speed, title, source, output_format, error, created_at, updated_at,
+                 kind, chapter_marker, book_title)
             VALUES (:id, :status, :progress, :total_chunks, :completed_chunks, :characters,
                     :voice, :speed, :title, :source, :output_format, :error,
-                    :created_at, :updated_at)
+                    :created_at, :updated_at, :kind, :chapter_marker, :book_title)
             """,
             record,
         )
