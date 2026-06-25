@@ -15,7 +15,8 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=ROOT_DIR / ".env", extra="ignore")
 
-    tts_engine: str = "piper"  # "piper" ou "fake"
+    tts_engine: str = "piper"  # "piper" (léger), "xtts" (réaliste, lourd) ou "fake"
+    tts_device: str = "cpu"  # "cpu" ou "cuda" (XTTS)
     voices_dir: Path = ROOT_DIR / "models"
     storage_dir: Path = ROOT_DIR / "storage"
     database_path: Path | None = None

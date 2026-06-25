@@ -39,7 +39,7 @@ AudioForge est une application web auto-hébergée qui s'appuie sur [Piper](http
 | Couche | Technologie |
 |---|---|
 | Backend | FastAPI · Python 3.11+ · Uvicorn |
-| TTS | Piper (ONNX, offline, CPU) via interface `TTSEngine` |
+| TTS | Piper (ONNX, offline, CPU) via interface `TTSEngine` — moteur **XTTS-v2** réaliste branchable en option |
 | Extraction | PyMuPDF (PDF) · python-docx (DOCX) · lecture directe (TXT) |
 | Audio | pydub + ffmpeg (concaténation, export MP3) |
 | Frontend | Next.js 14 (App Router) · TypeScript strict · Tailwind CSS |
@@ -130,7 +130,8 @@ Copiez `.env.example` vers `.env` (à la racine) pour personnaliser. Tout a une 
 
 | Variable | Défaut | Description |
 |---|---|---|
-| `TTS_ENGINE` | `piper` | `piper` (réel) ou `fake` (démo/tests sans modèles) |
+| `TTS_ENGINE` | `piper` | `piper` (léger), `xtts` (réaliste, lourd) ou `fake` |
+| `TTS_DEVICE` | `cpu` | `cpu` ou `cuda` (pour XTTS avec GPU NVIDIA) |
 | `VOICES_DIR` | `./models` | Dossier des modèles `.onnx` |
 | `STORAGE_DIR` | `./storage` | Fichiers audio générés + base SQLite |
 | `MAX_UPLOAD_MB` | `20` | Taille max d'un fichier uploadé |
@@ -140,6 +141,34 @@ Copiez `.env.example` vers `.env` (à la racine) pour personnaliser. Tout a une 
 | `FFMPEG_PATH` | *(vide)* | Chemin explicite vers `ffmpeg.exe` s'il n'est pas dans le PATH |
 | `CORS_ORIGINS` | `http://localhost:3000` | Origines autorisées |
 | `NEXT_PUBLIC_API_URL` | `http://localhost:8000` | URL de l'API vue par le frontend |
+
+### 🎙️ Voix réalistes (XTTS-v2, optionnel)
+
+Par défaut AudioForge utilise **Piper** : léger, rapide, 100 % offline. Pour des voix
+**beaucoup plus naturelles** (homme/femme, multilingue), vous pouvez activer le moteur
+[Coqui **XTTS-v2**](https://github.com/idiap/coqui-ai-TTS) :
+
+```bash
+cd backend
+pip install -e ".[xtts]"        # installe PyTorch + coqui-tts (lourd)
+```
+
+Puis, dans `.env` à la racine :
+
+```env
+TTS_ENGINE=xtts
+# TTS_DEVICE=cuda   # si vous avez un GPU NVIDIA (sinon CPU, plus lent)
+```
+
+Au premier lancement, le modèle (~2 Go) se télécharge automatiquement. Quatre voix
+apparaissent alors dans l'interface : **Homme/Femme** en français et en anglais.
+
+> ⚠️ **À savoir** :
+> - **Lent sur CPU** : comptez plusieurs secondes de calcul par phrase (réservez XTTS
+>   aux textes courts, ou utilisez un GPU). Piper reste recommandé pour les longs livres.
+> - **Licence** : le code d'AudioForge est MIT, mais le **modèle XTTS-v2** est sous
+>   [licence CPML](https://coqui.ai/cpml) (**usage non commercial**). Activer ce moteur
+>   implique d'accepter cette licence (`COQUI_TOS_AGREED=1` est posé automatiquement).
 
 ## 🔌 API
 
@@ -219,7 +248,8 @@ La CI GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) rejo
 - [x] Normalisation du texte pour l'oral + nettoyage PDF + tags ID3
 - [x] Aperçu de voix + téléchargement des voix depuis l'UI
 - [x] Écoute progressive + notification de fin + raccourcis clavier
-- [ ] Moteurs supplémentaires via `TTSEngine` (Kokoro, XTTS)
+- [x] Moteur réaliste XTTS-v2 branchable via `TTSEngine` (`TTS_ENGINE=xtts`)
+- [ ] Autres moteurs (Kokoro…)
 - [ ] Export par chapitres (un MP3 par section de document)
 - [ ] File d'attente persistante (reprise après redémarrage)
 

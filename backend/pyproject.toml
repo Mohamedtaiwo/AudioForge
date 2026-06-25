@@ -28,6 +28,17 @@ dev = [
     "httpx>=0.27",
     "ruff>=0.5",
 ]
+# Moteur XTTS-v2 (voix réalistes) : lourd (~2 Go + PyTorch). Modèle sous licence CPML
+# (usage non commercial). Installer avec :  pip install -e ".[xtts]"
+# Sous Windows/macOS/Linux CPU, torch et torchaudio s'installent depuis PyPI (wheels CPU).
+xtts = [
+    # Versions épinglées : coqui-tts 0.27 a des dépendances `transformers` cassées
+    # (exige >=4.57 mais importe `isin_mps_friendly`, retiré en 5.x). Ce trio est stable.
+    "coqui-tts==0.24.3",
+    "transformers==4.46.2",
+    "torch>=2.1",
+    "torchaudio>=2.1",
+]
 
 [tool.setuptools.packages.find]
 include = ["app*"]
